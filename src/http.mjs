@@ -42,7 +42,7 @@ const server = createServer(async (req,res) => {
       try {
         if (await authStatus() !== 'login') return send(404);
         if (req.url === '/setup' && req.method === 'GET') {
-          res.writeHead(200,{'Content-Type':'text/html; charset=utf-8','Cache-Control':'no-store','Content-Security-Policy':"default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; frame-ancestors 'none'",'Referrer-Policy':'no-referrer'});
+          res.writeHead(200,{'Content-Type':'text/html; charset=utf-8','Cache-Control':'no-store','Content-Security-Policy':"default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; frame-ancestors 'none'",'Referrer-Policy':'same-origin'});
           return res.end(page);
         }
         if (req.url !== '/setup/login' || req.method !== 'POST') return send(405);
