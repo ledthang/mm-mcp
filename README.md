@@ -1,5 +1,9 @@
 # mm-mcp
 
+## Remote HTTP deployment
+
+Native Streamable HTTP is available via `node src/http.mjs`. See [HTTP deployment](docs/http.md) for Docker, setup UI, authentication, browse mode and limitations. The original stdio documentation below describes the legacy transport.
+
 Minimal Model Context Protocol (MCP) server for MM Mega Market Vietnam: ten tools over
 newline-delimited JSON-RPC 2.0 on stdio — two guest catalog reads, five authenticated
 account reads, three authenticated cart writes (confirm-gated, and **not live-verified**:
@@ -237,8 +241,7 @@ itself is still **not verified** — a clean gated run has to happen after the f
 - Cart totals are copied from upstream, never recomputed or reconciled against the lines.
 - One store, one origin, one context at a time: guest and authenticated views never swap
   silently.
-- stdio transport only. No HTTP/SSE transport, no multi-client session handling, no caching,
-  no rate limiting, no metrics, no MCP resources or prompts.
+- HTTP transport supports authenticated sessions and JSON responses; no GET SSE, no caching, no metrics, no MCP resources or prompts. See HTTP deployment for details.
 - Tool results are single text blocks. There is no `structuredContent` and no `annotations`
   in this server.
 - Request ids are echoed unchanged. Only a string or an integer is accepted: a fractional or
