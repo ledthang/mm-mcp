@@ -107,13 +107,14 @@ export async function dispatch(state, line) {
       if ("cursor" in params && !isNonEmpty(params.cursor)) {
         return err(id, INVALID_PARAMS, "cursor must be a non-empty string");
       }
-      return ok(id, { tools: state.readOnly ? TOOLS.filter(t => !CART_NAMES.has(t.name)) : TOOLS }); // single page: no cursor is ever issued
+      return ok(id, { tools: state.browse ? CATALOG_TOOLS : state.readOnly ? TOOLS.filter(t => !CART_NAMES.has(t.name)) : TOOLS }); // single page: no cursor is ever issued
     }
     case "tools/call": {
       const extra = extraKeys(params, CALL_KEYS);
       if (extra.length) return err(id, INVALID_PARAMS, `unknown params: ${extra.join(", ")}`);
       if (!isNonEmpty(params.name)) return err(id, INVALID_PARAMS, "name must be a non-empty string");
       if (!TOOLS.some((t) => t.name === params.name)) return err(id, INVALID_PARAMS, `unknown tool: ${params.name}`);
+      if (state.browse && (ACCOUNT_NAMES.has(params.name) || CART_NAMES.has(params.name))) return err(id, INVALID_PARAMS, "account tools disabled");
       if (state.readOnly && CART_NAMES.has(params.name)) return err(id, INVALID_PARAMS, "writes disabled");
       const args = params.arguments ?? {};
       if (!isObj(args)) return err(id, INVALID_PARAMS, "arguments must be an object");
