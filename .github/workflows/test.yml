@@ -34,14 +34,15 @@ jobs:
 
   setup-browser:
     runs-on: ubuntu-24.04
+    container: mcr.microsoft.com/playwright:v1.56.1-noble
+    env:
+      PLAYWRIGHT_BROWSERS_PATH: /ms-playwright
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
           node-version: '24'
       - name: Install test-only browser tooling
-        run: |
-          npm install --prefix "$RUNNER_TEMP/mm-browser" --no-audit --no-fund playwright@1.56.1
-          "$RUNNER_TEMP/mm-browser/node_modules/.bin/playwright" install --with-deps chromium
+        run: npm install --prefix "$RUNNER_TEMP/mm-browser" --no-audit --no-fund playwright@1.56.1
       - name: Exercise setup in Chromium with a mocked upstream
         run: MM_BROWSER_DEPS="$RUNNER_TEMP/mm-browser/package.json" node scripts/setup-browser.test.mjs
