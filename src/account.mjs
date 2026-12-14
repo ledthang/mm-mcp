@@ -395,6 +395,13 @@ export function createAccount({ fetchImpl = globalThis.fetch, env = process.env 
     return { sc, lines, totals, methods, addressCount: cart.shipping_addresses.length, total_quantity: tq };
   }
 
+  // Internal transport proof bound to the exact credential loaded by the caller.
+  // Never return credentials or address data from this helper.
+  async function verifyAuth(auth) {
+    const data = await gql(auth, ACCOUNT_QUERY, { currentPage: 1, pageSize: 20 });
+    return proof(data, auth.store);
+  }
+
   async function callTool(name, args) {
     try {
       if (!TOOLS.some((t) => t.name === name)) throw new AccountError("UNKNOWN_TOOL", String(name));
@@ -495,5 +502,5 @@ export function createAccount({ fetchImpl = globalThis.fetch, env = process.env 
   // loadAuth is the same strict loader callTool uses (file + parent validation, per-call
   // read, no cache): src/cart.mjs pulls the credential through it rather than building a
   // second one. The token itself is never logged or echoed by either path.
-  return { callTool, loadAuth };
+  return { callTool, loadAuth, verifyAuth };
 }

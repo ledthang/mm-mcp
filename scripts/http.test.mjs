@@ -18,9 +18,15 @@ try {
   assert.equal(setup.status,200);
   assert.match(await setup.text(),/Password is not stored/);
   const submit=(origin,token)=>fetch(url+'/setup/login',{method:'POST',headers:{Origin:origin,'Content-Type':'application/x-www-form-urlencoded'},body:new URLSearchParams({setupToken:token})});
-  assert.equal((await submit('https://wrong.example','setup-only')).status,403);
-  assert.equal((await submit('https://setup.example','wrong')).status,403);
-  assert.equal((await submit('https://setup.example','setup-only')).status,400);
+  const wrongOrigin=await submit('https://wrong.example','setup-only');
+  assert.equal(wrongOrigin.status,403);
+  assert.equal((await wrongOrigin.json()).status,'ORIGIN_REJECTED');
+  const wrongToken=await submit('https://setup.example','wrong');
+  assert.equal(wrongToken.status,403);
+  assert.equal((await wrongToken.json()).status,'SETUP_TOKEN_REJECTED');
+  const invalid=await submit('https://setup.example','setup-only');
+  assert.equal(invalid.status,400);
+  assert.equal((await invalid.json()).status,'INVALID_INPUT');
   assert.equal((await submit('https://setup.example','setup-only')).status,429);
   const init=await call('initialize',{protocolVersion:'2025-06-18',clientInfo:{name:'test',version:'1'},capabilities:{}});
   assert.equal(init.status,200);
@@ -31,6 +37,8 @@ try {
   const list=await (await call('tools/list')).json();
   assert.equal(list.result.tools.length,7);
   assert.equal((await (await call('tools/call',{name:'mm_add_to_cart',arguments:{}})).json()).error.code,-32602);
+  assert.equal((await fetch(url+'/mcp',{method:'DELETE',headers:{...headers,'MCP-Protocol-Version':'wrong'}})).status,400);
+  assert.equal((await call('ping')).status,200);
   assert.equal((await fetch(url+'/mcp',{method:'DELETE',headers})).status,204);
   assert.equal((await call('ping')).status,404);
 } finally {child.kill(); await rm(dir,{recursive:true,force:true});}
