@@ -1,59 +1,95 @@
-# HTTP deployment
+# Private HTTP deployment
 
-Copy compose.example.yml to compose.yml and .env.example to .env. Replace both
-secrets with independent random values. Set MCP_SETUP_ORIGIN to the exact HTTPS
-origin of the reverse proxy. Keep the service private and restrict /setup to
-administrators. Do not send credentials over plaintext remote HTTP.
+This guide assumes Docker Compose v2 and a trusted, single-account deployment. The container serves HTTP internally; provide TLS at a private reverse proxy. For native Node deployment see [clients](clients.md).
 
-Run docker compose up -d. Open /setup if credentials are missing or rejected.
-The form uses the existing CAPTCHA-aware setup routine, saves only the token
-and store, and disappears after a successful credential proof. Network failures
-do not reopen setup. A store code is currently required at login: account-default
-store discovery is not proven. Catalog calls in account mode use the verified
-credential store. Browse mode requires MM_STORE_CODE and exposes only catalog tools.
+## 1. Install and configure
 
-Connect MCP clients to /mcp using Authorization: Bearer <MCP_AUTH_TOKEN>.
-POST accepts JSON responses; GET SSE is not supported. Sessions expire after
-one hour of inactivity. Ping, discovery and session traffic are independent of tool execution. Up to eight tools may execute concurrently; only one cart write at a time across sessions, and credential setup excludes tool calls. Overloaded calls receive HTTP 503 with Retry-After; never automatically retry mutations. Set client/proxy timeouts above 120 seconds.
+Follow the [README quick start](../README.md#quick-start). The example Compose service runs as the image's node user, uses a read-only root filesystem, drops all Linux capabilities, disables new privileges, and mounts a named volume at /data. The host port defaults to 127.0.0.1:3000.
 
-Health: /healthz is liveness; /readyz checks account proof or browse configuration. Positive account proof is cached for at most 15 seconds, keyed to the locally revalidated credential; concurrent probes coalesce. Setup POST forces fresh proof and invalidates the cache. Catalog uses the verified store per call, without changing process environment; it remains guest-priced. Account/cart tools retain their own live credential checks. Cart writes remain disabled unless MCP_ALLOW_WRITES=true. Setup failures return fixed safe codes; exact Origin and setup token are still mandatory.
+Do not expose the container port directly to the internet. If port 3000 is already in use, change the host-side mapping and proxy target together. When the reverse proxy itself runs in Docker, use a private shared network and point it at the service's container port instead of the proxy container's loopback; do not open the port to all host interfaces merely to connect it.
 
-GHCR workflow builds amd64 and arm64 after tests. Package visibility must be
-set separately in GitHub package settings. No license change is implied.
+Generate and store two independent secrets. See [configuration](configuration.md). Restrict .env and deployment access to administrators; Docker access is equivalent to access to the bearer and account credential. Do not set MCP_ALLOW_WRITES=true during initial bootstrap.
 
-## Authentication and troubleshooting
+## 2. Reverse proxy
 
-Use Streamable HTTP and a static Authorization bearer header, not OAuth/DCR.
-A Dynamic Client Registration HTTP 404 is a client configuration mismatch: this
-server provides no OAuth metadata or registration endpoint. Example client config
-(adapt to the client's format):
+The proxy must preserve the exact /mcp path, Authorization, Origin, Accept, Content-Type, Mcp-Session-Id and MCP-Protocol-Version headers in both directions where applicable. Set timeout margins above 120 seconds and turn off retries that can replay POST.
 
-```json
-{
-  "mcpServers": {
-    "mm-mcp": {
-      "url": "https://your-mcp.example.com/mcp",
-      "headers": { "Authorization": "Bearer REPLACE_WITH_MCP_AUTH_TOKEN" }
-    }
-  }
+Example Nginx location excerpt, for a proxy running directly on the Docker host. This is not a complete TLS or access-control configuration. Install your own certificates, network allowlist or equivalent authenticated private access **before** exposing these locations.
+
+```nginx
+location = /mcp {
+    proxy_pass http://127.0.0.1:3000;
+    proxy_http_version 1.1;
+    proxy_set_header Host $host;
+    proxy_set_header X-Forwarded-Proto $scheme;
+    proxy_read_timeout 180s;
+    proxy_send_timeout 180s;
+    proxy_next_upstream off;
+    proxy_buffering off;
+    client_max_body_size 64k;
+}
+location = /setup {
+    # ADMINISTRATOR NETWORK ONLY — enforce access here.
+    proxy_pass http://127.0.0.1:3000;
+    proxy_set_header Host $host;
+    proxy_set_header X-Forwarded-Proto $scheme;
+    proxy_read_timeout 180s;
+}
+location = /setup/login {
+    # SAME ADMINISTRATOR ACCESS POLICY AS /setup.
+    proxy_pass http://127.0.0.1:3000;
+    proxy_set_header Host $host;
+    proxy_set_header X-Forwarded-Proto $scheme;
+    proxy_read_timeout 180s;
+    proxy_next_upstream off;
+    client_max_body_size 16k;
 }
 ```
 
-MCP_SETUP_TOKEN is separate from MCP_AUTH_TOKEN. If the MCP client sends Origin,
-configure MCP_ALLOWED_ORIGIN to that exact origin.
+The comments do not enforce access themselves. Use a deny-by-default virtual host/firewall or real proxy ACL. Do not publish health/setup paths merely to make a public health checker work. Avoid logging Authorization, request bodies, query variables, session IDs or upstream responses. Do not rewrite Origin to a trusted value: the setup POST comparison is an independent CSRF control.
 
-| Symptom | Check |
+For Nginx Proxy Manager or another proxy UI, apply equivalent behavior and access restrictions; the excerpt above is not a drop-in custom configuration for every UI.
+
+## 3. Bootstrap
+
+```sh
+docker compose pull
+docker compose up -d
+docker compose ps
+curl -fsS http://127.0.0.1:3000/healthz
+```
+
+Account mode: open /setup through the configured private HTTPS origin. On success, check /readyz and mm_auth_status. Browse mode: configure the actual MM_STORE_CODE; /setup is disabled.
+
+Setup may return AUTH_SAVED with ready=false if the subsequent proof fails. This means credentials were stored, not that account readiness was established. Do not delete or overwrite a credential because upstream is temporarily unavailable.
+
+Once setup succeeds, restrict or disable the setup route at the proxy. If disabling via MCP_SETUP_TOKEN, recreate the service and retain a documented recovery procedure.
+
+## 4. Connect and verify
+
+MCP URL: https://your-mcp.example.com/mcp. Configure static Authorization: Bearer with MCP_AUTH_TOKEN. The service does not implement OAuth discovery, Dynamic Client Registration, browser CORS preflight, GET SSE, or mTLS internally. The remote client must support JSON responses over Streamable HTTP and store session headers.
+
+Expected tools: browse=2, account default=7, account write-enabled=10. A successful initialize/list is not upstream readiness; do the [read-only smoke test](operations.md#smoke-test).
+
+## 5. Failure guide
+
+| Symptom | Diagnose |
 | --- | --- |
-| Setup 403 / ORIGIN_REJECTED | MCP_SETUP_ORIGIN must exactly match browser scheme, host and port, without a path. |
-| Setup 403 / SETUP_TOKEN_REJECTED | Check independent setup token. |
-| Setup 404 / ALREADY_CONFIGURED | Valid credential already exists; setup is intentionally hidden. |
-| AUTH_PROOF_UNAVAILABLE / readiness 503 | Upstream proof unavailable; not necessarily expired credentials. |
-| CHALLENGE_REQUIRED | Upstream requires CAPTCHA; stop, no bypass implemented. |
-| LOGIN_REJECTED / PROOF_FAILED | Check account and explicit store code. |
-| STORAGE_UNSAFE / STORAGE_FAILED | Runtime-owned auth directory 0700, file 0600. |
-| MCP 401 | Check static bearer header; no OAuth fallback. |
-| MCP 404 after restart | Reinitialize session, never replay ambiguous writes. |
-| MCP 503 / BUSY | Capacity or write/setup exclusion; reconcile before further cart action. |
+| /healthz unreachable | Container state, port mapping, proxy target and network |
+| /healthz 200, /readyz 503 | Missing/rejected credential, proof outage, setup busy or malformed browse store |
+| /setup 404 | Browse mode, setup token unset, or credential already works |
+| Setup 403 ORIGIN_REJECTED | Compare browser origin to MCP_SETUP_ORIGIN exactly |
+| Setup 403 SETUP_TOKEN_REJECTED | Independent setup secret; not the MCP token |
+| Setup 429 | Per-process login attempt rate limit; do not loop |
+| Setup AUTH_PROOF_UNAVAILABLE | Upstream cannot prove login state; do not reset blindly |
+| Setup CHALLENGE_REQUIRED | Upstream requires CAPTCHA; no bypass is implemented |
+| Setup STORAGE_UNSAFE / STORAGE_FAILED | Check mounted directory and credential ownership/modes |
+| MCP 401 | Static bearer missing/wrong, or proxy dropped Authorization |
+| OAuth DCR 404 | Configure static bearer transport, not OAuth |
+| MCP 403 | Unexpected Origin; configure exact MCP_ALLOWED_ORIGIN only if required |
+| MCP 406 | Client must accept application/json and text/event-stream |
+| MCP 404 after restart | Session no longer exists; initialize again, do not replay writes |
+| MCP 503 BUSY / SESSION_LIMIT | Bounded tool or session capacity; reduce concurrency |
+| Gateway timeout on write | Outcome unknown, independently read and reconcile |
 
-For rollback, restore the prior known-good image digest without deleting the
-credential volume. Reinitialize clients. See [release readiness](release-readiness.md).
+See [setup](setup.md), [clients](clients.md) and [operations](operations.md) for detailed recovery. Rollback restores an approved previous image digest while preserving the credential volume.
