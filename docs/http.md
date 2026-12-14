@@ -20,3 +20,40 @@ Health: /healthz is liveness; /readyz checks account proof or browse configurati
 
 GHCR workflow builds amd64 and arm64 after tests. Package visibility must be
 set separately in GitHub package settings. No license change is implied.
+
+## Authentication and troubleshooting
+
+Use Streamable HTTP and a static Authorization bearer header, not OAuth/DCR.
+A Dynamic Client Registration HTTP 404 is a client configuration mismatch: this
+server provides no OAuth metadata or registration endpoint. Example client config
+(adapt to the client's format):
+
+```json
+{
+  "mcpServers": {
+    "mm-mcp": {
+      "url": "https://your-mcp.example.com/mcp",
+      "headers": { "Authorization": "Bearer REPLACE_WITH_MCP_AUTH_TOKEN" }
+    }
+  }
+}
+```
+
+MCP_SETUP_TOKEN is separate from MCP_AUTH_TOKEN. If the MCP client sends Origin,
+configure MCP_ALLOWED_ORIGIN to that exact origin.
+
+| Symptom | Check |
+| --- | --- |
+| Setup 403 / ORIGIN_REJECTED | MCP_SETUP_ORIGIN must exactly match browser scheme, host and port, without a path. |
+| Setup 403 / SETUP_TOKEN_REJECTED | Check independent setup token. |
+| Setup 404 / ALREADY_CONFIGURED | Valid credential already exists; setup is intentionally hidden. |
+| AUTH_PROOF_UNAVAILABLE / readiness 503 | Upstream proof unavailable; not necessarily expired credentials. |
+| CHALLENGE_REQUIRED | Upstream requires CAPTCHA; stop, no bypass implemented. |
+| LOGIN_REJECTED / PROOF_FAILED | Check account and explicit store code. |
+| STORAGE_UNSAFE / STORAGE_FAILED | Runtime-owned auth directory 0700, file 0600. |
+| MCP 401 | Check static bearer header; no OAuth fallback. |
+| MCP 404 after restart | Reinitialize session, never replay ambiguous writes. |
+| MCP 503 / BUSY | Capacity or write/setup exclusion; reconcile before further cart action. |
+
+For rollback, restore the prior known-good image digest without deleting the
+credential volume. Reinitialize clients. See [release readiness](release-readiness.md).

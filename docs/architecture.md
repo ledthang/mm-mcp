@@ -120,7 +120,7 @@ tools/call mm_add_to_cart { sku, quantity, confirm }
   says which shape was observed. No default constraint is invented.
 - `cart_id` is resolved internally and never echoed: the report says
   `not exposed (owner-bound, resolved internally)`.
-- Ceiling ≈75 s per call (three sequential requests, 25 s each) — a 30 s client timeout is
+- Ceiling ≈75 s per call (pre-read, mutation and shared post-read budget of 25 s each) — a 30 s client timeout is
   too short for a write.
 - **Nothing here is live-verified:** every `applied` in the test suite came from a fake
   transport. `scripts/cart-live.mjs` (gated, never run) is the only path to real evidence.
@@ -139,7 +139,7 @@ tools/call mm_add_to_cart { sku, quantity, confirm }
 | Client → server (stdio) | framing, JSON validity, ≤64 KiB lines, fatal UTF-8 per line (bad bytes are a Parse error, never U+FFFD), exact `initialize`, known method, `id` is a string or an integer, params keys inside the per-method allowlist, request-level `_meta` must be an object when present (then ignored), argument types and bounds | nothing: an unchecked frame is refused |
 | Server → GraphQL (guest) | one fixed origin, only the `store` header, 25 s deadline per request (search issues two in sequence, so up to ~50 s end to end), 2 MiB streamed-body cap per request, page shape, exact-SKU join, price cell validity, non-inverted prices | product data, prices, stock labels, promotion blobs — all reported as *observed* |
 | Server → GraphQL (account read) | same origin/cap/per-request deadline, credential-file safety before the call, `Customer` proof and store cross-check after it, cart row/currency/quantity validity | cart lines, totals, addresses, store name — reported as *observed*, never recomputed |
-| Server → GraphQL (cart write) | same origin/cap/per-request deadline, `confirm: true` required before anything is dispatched, credential checked locally first, exactly one mutation per call, never retried, verdict taken from a fresh post-read and never from the mutation's HTTP 200 | whether the mutation applied, whether it merged into an existing line, whether the quantity was read as absolute or delta, which address was priced — all *observed* or reported `unknown`; nothing here is live-verified |
+| Server → GraphQL (cart write) | same origin/cap/per-request deadline, `confirm: true` required before anything is dispatched, credential checked locally first, exactly one mutation per call, never retried, verdict taken from a fresh post-read and never from the mutation's HTTP 200 | whether the mutation applied, whether it merged into an existing line, whether the quantity was read as absolute or delta, which address was priced — all *observed* or reported `unknown`; only scoped simple operations were observed live |
 | Credential file | regular file (not a symlink), owner = running user, mode exactly 0600, immediate parent a real (non-symlink) directory owned by the running user with no group/other access, ≤16 KiB, exactly two keys, bearer pattern, store pattern | that the token itself is valid or not — only upstream can say, and the server asks on every call |
 | Out to the caller | one envelope per request, fixed codes, no upstream bodies | the projected numbers, which carry `price_status` / `NOT verified` markers so their status travels with them |
 
@@ -177,25 +177,20 @@ state, or a saved `default_shipping` flag as proof of the delivery address in us
 
 | Limit | Value | Where |
 | --- | --- | --- |
-| Transport | stdio only — no HTTP/SSE, no multi-client sessions, no mTLS | `src/server.mjs` |
+| Transport | stdio plus Streamable HTTP JSON sessions; no GET SSE or OAuth | `src/server.mjs` |
 | MCP surface | `initialize`, `ping`, `tools/list`, `tools/call`; no resources, prompts or logging | `src/server.mjs` |
-| Protocol version | `2024-11-05`, fixed constant | `src/server.mjs` |
+| Protocol version | stdio `2024-11-05`; HTTP negotiates `2025-03-26`, `2025-06-18`, `2025-11-25` | `src/server.mjs` |
 | Stdin line cap | 64 KiB, one Parse error then normal service | `src/server.mjs` |
 | Upstream deadline | 25 s per request; `mm_search_products` issues two in sequence (≈50 s ceiling), every other tool one | `src/catalog.mjs`, `src/account.mjs` |
 | Upstream body cap | 2 MiB, enforced while streaming, not after buffering | `src/catalog.mjs`, `src/account.mjs` |
 | Catalog paging | 0-based `page_index` up to 40; `page_size` ∈ {10, 20, 24, 50} | `src/catalog.mjs` |
 | Address paging | 0-based `page_index` up to 40; `page_size` 1–20 | `src/account.mjs` |
-| Caching | none — every answer is a live read; the cart intent guard is not a cache, it holds the last 64 dispatched intents in process memory to answer a duplicate call without a second mutation, and a restart clears it | all three modules |
-| Rate limiting / metrics | unimplemented | — |
-| Writes, from MCP | three cart tools (`mm_add_to_cart` / `mm_update_cart_item` / `mm_remove_cart_item`), each gated on `confirm: true`, one mutation per call, never retried — **not live-verified**: every verdict so far comes from an injected fake. No address, session or cache mutation is exposed | `src/cart.mjs` |
+| Caching | HTTP positive proof cache 15 s; account/cart tools remain live. Cart guard holds up to 64 local intents and resets on restart. | all three modules |
+| Rate limiting / metrics | HTTP setup rate limit, max eight tools, one cart writer, 128 sessions; no metrics endpoint | `src/http.mjs` |
+| Writes, from MCP | three cart tools (`mm_add_to_cart` / `mm_update_cart_item` / `mm_remove_cart_item`), each gated on `confirm: true`, one mutation per call, never retried — simple operations observed live on 2026-12-12; current polling tested offline. No address, session or cache mutation is exposed | `src/cart.mjs` |
 | Writes, outside MCP | two paths only: `scripts/auth-setup.mjs` sends one `SignIn` mutation upstream and writes the local credential file; `scripts/cart-live.mjs` would send one real cart add, but only under four explicit environment variables — it has been run once (2026-11-01) and dispatched nothing, because its pre-read failed. Both operator-run, neither client-invocable | `scripts/auth-setup.mjs`, `scripts/cart-live.mjs` |
 | `params._meta` | accepted on every method when it is an object, then ignored (never reaches a tool); a non-object `_meta` is `-32602`. Fixed on this pass, covered by `scripts/stdio.test.mjs` — no MCP client connection is certified | `src/server.mjs` |
 
-## What would change this picture
+## Remaining boundaries
 
-Nothing here is a promise. If HTTP transport, caching, or an authenticated pricing view are
-ever added, they come with their own evidence and their own gate. The cart-write side is now
-shipped as three confirm-gated tools, but **unshipped in the evidence sense**: no cart write
-has ever reached the real endpoint from this repository, so all three carry
-`not live-verified` until `scripts/cart-live.mjs` is actually run. See
-[cart-write-contract.md](cart-write-contract.md).
+Authenticated pricing, delivery selection, store discovery and full quantity semantics are not established. See [release readiness](release-readiness.md).

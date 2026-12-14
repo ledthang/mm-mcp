@@ -1,5 +1,7 @@
 # MCP audit — 2026-11-01
 
+> Historical discovery/audit record. Statements below describe the evidence at that date, not current release readiness. Later live smoke and HTTP changes are documented in [release readiness](release-readiness.md). No further live mutation is authorized here.
+
 ## Scope and verdict
 
 Audit of the shipped Node.js stdio server against its declared MCP `2024-11-05` baseline, using the `mcp-builder` review criteria. This is an audit, not a runtime repair or certification of every MCP client.

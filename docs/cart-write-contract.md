@@ -1,5 +1,7 @@
 # Cart-write contract discovery — 2026-10-31 (rev 2)
 
+> Historical discovery/audit record. Statements below describe the evidence at that date, not current release readiness. Later live smoke and HTTP changes are documented in [release readiness](release-readiness.md). No further live mutation is authorized here.
+
 **Verdict: SOURCE-VERIFIED, LIVE UNVERIFIED. Live write not authorized.**
 
 > Update 2026-11-01: the split below has been built — `src/cart.mjs` (three confirm-gated

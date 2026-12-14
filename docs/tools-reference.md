@@ -7,7 +7,7 @@ disagree, the source is right.
 
 ## Framing
 
-- Transport: stdio only. Input and output are newline-delimited JSON-RPC 2.0; a line is
+- Transport: stdio (described here) and [Streamable HTTP](http.md). Input and output are newline-delimited JSON-RPC 2.0; a line is
   decoded as UTF-8 only once it is complete, so a multibyte character split across chunks
   survives. Decoding is fatal (`TextDecoder` with `fatal: true`): invalid bytes earn that
   line exactly one `-32700 Parse error` with `id: null`, and the next valid line is served
@@ -195,13 +195,10 @@ Things to read carefully in those shapes:
 ## Authenticated cart write tools (`src/cart.mjs`)
 
 Three tools, and they are the only path in this server that changes anything upstream.
-**Implemented and offline-tested with fakes; NOT live-verified** — no cart write has ever
-reached `https://online.mmvietnam.com` from this repository. Run
-`MM_MCP_LIVE=1 MM_CART_WRITE_APPROVED=i_understand_this_changes_the_cart MM_LIVE_SKU=<sku> MM_LIVE_QTY=<n> npm run live:cart`
-to exercise one real add; until such a run reports an exact increment, every claim below is
-contract + fake evidence. The one approved run so far (2026-11-01) was blocked before
-dispatch: its pre-read answered `Syntax Error` (one missing brace, since fixed; the fixed
-document is proven to parse by `npm run proof:cart`), so zero mutations were sent.
+**Scoped live evidence:** simple add, absolute update and removal were observed on 2026-12-12.
+Add became visible on an independent read. Current polling/outcome changes are synthetic-tested,
+not live-retested with writes. See [release readiness](release-readiness.md).
+The operator-only live gate requires explicit approval, adds one item and does not automatically clean up.
 
 Every call follows the same sequence, in this order, and never out of it:
 
@@ -215,7 +212,7 @@ Every call follows the same sequence, in this order, and never out of it:
    backend exactly-once, a restart clears it and a browser can still double-add);
 5. fresh owner-bound **pre-read** (`customerCart`);
 6. validate against that pre-read, then dispatch **exactly ONE** mutation;
-7. fresh owner-bound **post-read**, which is the only authority for the verdict;
+7. fresh owner-bound **post-read**, with bounded read-only polling when clean and unchanged;
 8. report `applied` | `rejected` | `unknown`. Never retried, never compensated.
 
 | Tool | Arguments | Returns |
@@ -250,7 +247,7 @@ Things to read carefully in those shapes:
 - `updateCartItems` takes `cart_item_uid`, never `cart_item_id` (the wire documents copied
   verbatim into `src/cart.mjs` use the uid form; `cart_item_id` appears in no record).
 - `matches_absolute` / `matches_delta` report which interpretation the observed quantity
-  matches. Absolute-vs-delta is **UNVERIFIED**: the number is passed through unchanged, and
+  matches. One live update matched absolute quantity; general semantics remain unverified. The number is passed through unchanged, and
   if the post-read matches neither, the verdict is `unknown`.
 - `layout` says `new_line (sku absent from pre)` or `same_or_merged (pre already had the
   sku)` — merge-vs-new-line is **UNVERIFIED**, so it is reported as observed, never predicted.
@@ -265,8 +262,7 @@ Things to read carefully in those shapes:
   own figure. Totals are copied, never recomputed (`price_status`).
 - Address binding is still open: no `customer_address_id` / `city_code` / `ward_code` is
   available, so a write never claims which address it priced against.
-- Wall clock: one write is three sequential requests (pre-read, mutation, post-read), each
-  with its own 25 s deadline, so `mm_add_to_cart` can take up to roughly 75 s. A wrapper
+- Wall clock: pre-read, mutation and shared post-read/polling budget of 25 s each, so `mm_add_to_cart` can take up to roughly 75 s. A wrapper
   timeout of 30 s is too short; the live gate waits `CART_MUTATION_TIMEOUT` = 80 s for the
   write call and keeps 30 s for every other call (see [testing.md](testing.md)).
 

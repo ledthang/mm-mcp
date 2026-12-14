@@ -1,12 +1,9 @@
 // Cart WRITE adapter: three owner-bound write tools, exactly ONE mutation per dispatched call.
 //
-// STATUS 2026-11-01 — read this before trusting anything below:
-//   IMPLEMENTED + TESTED OFFLINE WITH FAKES. NOT LIVE-VERIFIED. No cart write has ever been
-//   sent to https://online.mmvietnam.com from this repository (scripts/cart.test.mjs answers
-//   from a fake transport; scripts/cart-live.mjs is the operator runner and currently reports
-//   `blocked` because no live credential/approval is present). Every write needs an explicit
-//   `confirm: true`; a dispatch whose effect is not confirmed by a fresh post-read is reported
-//   `unknown` and NEVER retried here.
+// Evidence: simple add/update/remove exercised live on 2026-12-12.
+// Independent read saw the add; one absolute update and removal were observed.
+// Current polling/outcome changes are offline-tested, not live-retested.
+// Every write requires confirm: true; unknown outcomes must be read, never replayed.
 //
 // Owner binding: the tools accept NO cart id. The cart is resolved internally from the
 // authenticated owner lookup (`customerCart`, evidenced by C45 `GetCustomerCartAddress`
@@ -17,10 +14,10 @@
 //
 // UNVERIFIED semantics, kept labelled rather than assumed (docs/cart-write-contract.md
 // "Remaining gates", all still OPEN):
-//   * add merge-vs-new-line            * update quantity absolute-vs-delta
+//   * add merge-vs-new-line; update semantics beyond one observed absolute case
 //   * quantity step / min / max (`mm_qty_step`, `unit_ecom`, `mis_stock`)
 //   * address binding (blocked: `customer_address_id`/`city_code`/`ward_code` missing)
-//   * `CartItemInput` / `CartItemUpdateInput` internals; POST vs GET transport for mutations
+//   * other CartItemInput / CartItemUpdateInput subtypes and constraints
 // No default step is invented, no constraint is assumed, no price is recomputed.
 //
 // Exactly one mutation per invocation: no retry middleware, no cleanup/compensating
@@ -157,15 +154,15 @@ export const TOOLS = [
   {
     name: "mm_add_to_cart",
     description:
-      "Add ONE product line to the authenticated owner's cart (WRITE — implemented and " +
-      "offline-tested with fakes, NOT live-verified). Owner-bound: there is NO cart id " +
+      "Add ONE SKU to the authenticated owner's cart (WRITE; simple add observed live, " +
+      "merge/constraints unverified). Owner-bound: there is NO cart id " +
       "argument, the cart is resolved from the authenticated session and a cart_id/cartId " +
       "argument is refused. Requires confirm: true, otherwise nothing is dispatched and the " +
-      "exact current pre-state is returned so you can confirm against it. Sequence: fresh " +
+      "call is refused before network access. Sequence: fresh " +
       "owner-bound pre-read -> validate -> exactly ONE addProductsToCart mutation (cartItems: " +
-      "[{sku, quantity}]) -> fresh owner-bound post-read -> report observed state. Verdict is " +
+      "[{sku, quantity}]) -> bounded owner-bound post-reads -> report observed state. Verdict is " +
       "one of applied | rejected | unknown; 'unknown' means the mutation may already have " +
-      "applied — re-read with mm_get_cart, this tool never auto-retries. Add merge-vs-new-line " +
+      "applied — re-read with mm_get_cart, never auto-retry. Inspect verdict/dispatched/mutation_count even on normal MCP results. Add merge-vs-new-line " +
       "is UNVERIFIED: quantity 2 on a sku you already hold may merge into that line or create " +
       "a new one — the post-read report says which was observed. Quantities may be fractional " +
       "(1.5, 2.25) and are passed through exactly; step/min/max (mm_qty_step, unit_ecom, " +
@@ -187,18 +184,18 @@ export const TOOLS = [
   {
     name: "mm_update_cart_item",
     description:
-      "Change the quantity of ONE existing cart line (WRITE — implemented and offline-tested " +
-      "with fakes, NOT live-verified). Addressed by the line uid from mm_get_cart, never by " +
+      "Change the quantity of ONE existing cart line (WRITE; one simple absolute update " +
+      "observed live, other cases unverified). Addressed by the line uid from mm_get_cart, never by " +
       "index; there is NO cart id argument (owner-bound, cart_id refused). Requires " +
-      "confirm: true, otherwise nothing is dispatched and the exact pre-state is returned. " +
+      "confirm: true, otherwise refused before network access. " +
       "Sequence: fresh pre-read -> validate the uid exists -> exactly ONE updateCartItems " +
-      "mutation (cart_items: [{cart_item_uid, quantity}]) -> fresh post-read -> report observed " +
-      "state. Absolute-vs-delta is UNVERIFIED: your quantity is passed through unchanged, and " +
+      "mutation (cart_items: [{cart_item_uid, quantity}]) -> bounded post-reads -> report observed " +
+      "state. One live update matched absolute quantity; general semantics remain unverified. Your quantity is passed through unchanged, and " +
       "the report says which interpretation the observed state matches. quantity 0 is refused " +
       "(explicit remove required: mm_remove_cart_item). Per-line errors from the wire are " +
       "returned verbatim and never dressed up as success; a completed mutation is not success. " +
       "Verdict applied | rejected | unknown; unknown means it may already have applied — " +
-      "re-read, never auto-retry.",
+      "re-read, never auto-retry. Inspect verdict/dispatched/mutation_count even on normal MCP results.",
     inputSchema: {
       type: "object",
       properties: {
@@ -213,16 +210,16 @@ export const TOOLS = [
   {
     name: "mm_remove_cart_item",
     description:
-      "Remove ONE existing cart line (WRITE — implemented and offline-tested with fakes, NOT " +
-      "live-verified). Addressed by the line uid from mm_get_cart, never by index; there is " +
+      "Remove ONE existing cart line (WRITE; simple removal observed live, other cases " +
+      "unverified). Addressed by the line uid from mm_get_cart, never by index; there is " +
       "NO cart id argument (owner-bound, cart_id refused) and no quantity argument. Requires " +
-      "confirm: true, otherwise nothing is dispatched and the exact pre-state is returned. " +
+      "confirm: true, otherwise refused before network access. " +
       "Sequence: fresh pre-read -> validate the uid exists -> exactly ONE removeItemFromCart " +
-      "mutation -> fresh post-read -> report observed state. A post-read without the uid is " +
+      "mutation -> bounded post-reads -> report observed state. A post-read without the uid is " +
       "consistent with the removal; this adapter cannot prove this request caused it (another " +
       "client may have removed it). Verdict applied | rejected | unknown; unknown means the " +
       "removal may already have happened — re-read, never auto-retry. This tool never clears " +
-      "the whole cart and never removes more than the one line named.",
+      "the whole cart and never removes more than the one line named. Inspect verdict/dispatched/mutation_count even on normal MCP results.",
     inputSchema: {
       type: "object",
       properties: {
@@ -262,7 +259,7 @@ export function createCart({
   // file/parent validation, same REQUIRES_LOGIN discipline) — no second implementation of it
   // here. The transport is this module's own POST, because a mutation must not be sent as a
   // GET; POST-for-query is used for the snapshot reads too, so there is exactly one
-  // transport in this adapter (method is convention, unverified against this endpoint).
+  // transport in this adapter (simple POST operations observed live).
   const acct = createAccount({ fetchImpl, env });
   // In-process intent guard: prevents LOCAL duplicate dispatch of an identical intent.
   // Not backend exactly-once: a restart clears it, and a browser can still double-add.

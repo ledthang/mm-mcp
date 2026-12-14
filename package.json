@@ -1,7 +1,7 @@
 {
   "name": "mm-mcp",
   "version": "0.1.0",
-  "description": "Minimal newline JSON-RPC 2.0 MCP stdio server for Mega Market (T1 core + T2 catalog search + cart writes)",
+  "description": "Self-hosted MCP server for MM Mega Market Vietnam — catalog, account and confirm-gated cart tools over HTTP or stdio",
   "type": "module",
   "engines": {
     "node": ">=22"

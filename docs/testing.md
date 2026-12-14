@@ -4,7 +4,7 @@ What exists, how to run it, and what PASS / SKIP / FAIL actually mean here.
 
 ## The suites
 
-`npm test` (`package.json` → `scripts`) chains eight suites with `&&`, so the chain stops on
+`npm test` (`package.json` → `scripts`) chains eleven suites with `&&`, so the chain stops on
 the first failure. There is no combined summary — each suite prints its own.
 
 | # | Suite | Runs | What it covers |
@@ -18,13 +18,17 @@ the first failure. There is no combined summary — each suite prints its own.
 | 7 | `scripts/cart.test.mjs` | offline | the three cart write tools against an injected fake transport: argument strictness, the confirm gate, pre-read → exactly one mutation → post-read, verdicts (including errors-with-a-changed-cart, which is never a proven refusal), intent guard (including concurrency and the bound), credential-rotation identity, wire shape, secret redaction, brace/structure of the shipped GraphQL documents (28) |
 | 8 | `scripts/cart-live.test.mjs` | offline | the cart WRITE live gate run against FAKE children only: approvals refuse before any child exists (empty call log), the applied claim is checked against the **observed increment** (an unchanged non-empty cart fails), confounded/partial/over increments fail, a refused or lost pre-read spends no mutation, dispatch accounting separates a pre-dispatch refusal from a guard replay and from a lost answer, and the gate asks for the write at most once (20) |
 
-Verified 2026-11-01 under synthetic HOME/XDG: **275 PASS, 2 SKIP**, exit 0 (74
+| 9 | `scripts/http.test.mjs` | offline | setup rejection, origin/token, sessions and write gating |
+| 10 | `scripts/http-cart.test.mjs` | offline | ambiguous cart and duplicate intent results over HTTP |
+| 11 | `scripts/http-hardening.test.mjs` | offline | proof cache/rotation, concurrent reads and write exclusion |
+
+Historical baseline verified 2026-11-01 under synthetic HOME/XDG: **275 PASS, 2 SKIP**, exit 0 (74
 auth + 37 stdio + 45 catalog + 33 account + 9 harness + 29 catalog live runner +
 28 cart + 20 cart write gate vs fake children).
 The CI matrix is Node 22 and 24, not an exhaustive list of supported versions.
 The scripts are the authoritative source for current counts.
 
-**What "offline" means here:** every one of these eight suites answers from canned responses or
+**What "offline" means here:** all eleven suites answers from canned responses or
 from a local child process, so nothing contacts `https://online.mmvietnam.com` and no
 external network is used. That is not the same as "no sockets": suite 2 spawns the real
 `src/server.mjs` over real stdio pipes, and suites 5, 6 and 8 spawn local *fake* children
@@ -145,12 +149,11 @@ because a cleanup would be a second mutation you did not approve. Its logic is e
 offline by `scripts/cart-live.test.mjs` (FAKE children: the refusals, the observed-increment
 check, the lost-answer case).
 
-**Live status 2026-11-01: NOT VERIFIED.** The gate has been run once, with approval. It spent
+**Historical CLI gate status 2026-11-01 (before later live smoke): NOT VERIFIED.** The gate has been run once, with approval. It spent
 **zero mutations**: the pre-read answered `HTTP 400 Syntax Error: Expected Name, found <EOF>`
 because `CART_SNAPSHOT_QUERY` was missing one closing brace. The query is fixed (brace balance
 now checked offline in the cart suite, and proven against the live parser by
-`npm run proof:cart`: 3/3, anonymous, no cart touched). Nothing has been written, so no claim
-about the cart tools is verified: everything known about them comes from
+`npm run proof:cart`: 3/3, anonymous, no cart touched). That run wrote nothing. At that date the cart evidence came from
 `scripts/cart.test.mjs` and `scripts/cart-live.test.mjs` (both fakes), the anonymous parse
 proof, and [cart-write-contract.md](cart-write-contract.md) (wire evidence from the site's own
 JavaScript).
@@ -202,3 +205,6 @@ talk, not the suites. It is also why the server itself must be started with `nod
   the MCP Python SDK 2.0.0 in the Hermes venv completed initialize / tools/list / tools/call
   (PASS, `2024-11-05`, 7 tools, no upstream calls), but that ran without Hermes configuration,
   so no client connection — Hermes included — is certified here.
+
+
+Current evidence: [release readiness](release-readiness.md). The 2026-12-12 live MCPHub cart exercise was separate from the CLI gate.
