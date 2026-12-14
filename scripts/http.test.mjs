@@ -16,7 +16,10 @@ try {
   assert.equal((await fetch(url+'/readyz')).status,503);
   const setup=await fetch(url+'/setup');
   assert.equal(setup.status,200);
-  assert.match(await setup.text(),/Password is not stored/);
+  const setupPage = await setup.text();
+  assert.match(setupPage,/Password is not stored/);
+  assert.match(setupPage,/<details><summary>Advanced options<\/summary>.*name="store"[^>]*><\/label>.*<\/details>/);
+  assert.doesNotMatch(setupPage,/<input name="store"[^>]*\brequired\b/);
   const submit=(origin,token)=>fetch(url+'/setup/login',{method:'POST',headers:{Origin:origin,'Content-Type':'application/x-www-form-urlencoded'},body:new URLSearchParams({setupToken:token})});
   const wrongOrigin=await submit('https://wrong.example','setup-only');
   assert.equal(wrongOrigin.status,403);

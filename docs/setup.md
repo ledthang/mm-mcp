@@ -16,7 +16,7 @@ Your MM password is only a login input. It is not stored in the credential file,
 
 1. Deploy in account mode with a nonempty setup token and exact HTTPS MCP_SETUP_ORIGIN.
 2. Confirm the administrator network can reach /setup through the reverse proxy.
-3. Enter email, password, an optional store code, and MCP_SETUP_TOKEN. The server validates origin and token before upstream proof/login.
+3. Enter email, password, and MCP_SETUP_TOKEN. To supply a store override, open **Advanced options**. The server validates origin and token before upstream proof/login.
 4. A successful form response includes status AUTH_SAVED and a ready boolean. If ready=false, verify readiness later with a fresh read; the file has been written but current proof is unavailable.
 5. Confirm /readyz and mm_auth_status. A valid account hides the setup page; this is expected.
 6. Restrict setup at the proxy or remove the setup token and recreate the container when not needed.
