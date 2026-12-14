@@ -7,7 +7,7 @@ import { pathToFileURL } from 'node:url';
 
 export const ENDPOINT = 'https://online.mmvietnam.com/graphql';
 export const CONFIG_QUERY = 'query AuthSetupConfig{recaptchaV3Config{website_key forms}}';
-export const LOGIN_QUERY = 'mutation SignIn($email:String!,$password:String!){generateCustomerTokenV2(email:$email,password:$password){token}}';
+export const LOGIN_QUERY = 'mutation SignIn($email:String!,$password:String!){generateCustomerTokenV2(email:$email,password:$password){token location_user{store_view_code}}}';
 export const PROOF_QUERY = 'query AuthSetupProof{customer{__typename} storeConfig{store_code}}';
 const MAX_BYTES = 16 * 1024;
 const TIMEOUT_MS = 10_000;
@@ -40,11 +40,11 @@ function parseInput(text) {
     if (typeof text !== 'string' || Buffer.byteLength(text) > MAX_BYTES) fail('INVALID_INPUT');
     input = JSON.parse(text);
   } catch { fail('INVALID_INPUT'); }
-  if (!record(input) || Object.keys(input).sort().join(',') !== 'email,password,store') fail('INVALID_INPUT');
+  if (!record(input) || !['email,password', 'email,password,store'].includes(Object.keys(input).sort().join(','))) fail('INVALID_INPUT');
   const { email, password, store } = input;
   if (typeof email !== 'string' || email.length > 254 || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/u.test(email) || controls.test(email)
     || typeof password !== 'string' || !password.trim() || password.length > 4096 || controls.test(password)
-    || typeof store !== 'string' || !/^b2c_\d{1,8}_vi$/.test(store)) fail('INVALID_INPUT');
+    || (store !== undefined && (typeof store !== 'string' || !/^b2c_\d{1,8}_vi$/.test(store)))) fail('INVALID_INPUT');
   return input;
 }
 
@@ -155,20 +155,25 @@ async function storeAuth(file, auth, fileOps) {
 }
 
 export async function setup(text, { fetchImpl = globalThis.fetch, env = process.env, home = homedir(), fileOps = fs } = {}) {
+  // Match the storefront storeLink default, not the headerless GraphQL storeConfig.
   const { email, password, store } = parseInput(text);
+  const bootstrap = store ?? 'b2c_10010_vi';
   const file = authPath(env, home);
-  const config = (await request(fetchImpl, store, CONFIG_QUERY, {}, null, 'CONFIG_UNVERIFIED')).recaptchaV3Config;
+  const config = (await request(fetchImpl, bootstrap, CONFIG_QUERY, {}, null, 'CONFIG_UNVERIFIED')).recaptchaV3Config;
   if (!record(config) || typeof config.website_key !== 'string' || config.website_key.length > 4096
     || controls.test(config.website_key) || !Array.isArray(config.forms)
     || config.forms.length > 100 || config.forms.some(form => typeof form !== 'string' || !/^[A-Z][A-Z0-9_]{0,99}$/.test(form))) fail('CONFIG_UNVERIFIED');
   if (config.forms.includes('CUSTOMER_LOGIN')) fail('CHALLENGE_REQUIRED');
-  const login = await request(fetchImpl, store, LOGIN_QUERY, { email, password }, null, 'LOGIN_REJECTED');
+  const login = await request(fetchImpl, bootstrap, LOGIN_QUERY, { email, password }, null, 'LOGIN_REJECTED');
   const token = login.generateCustomerTokenV2?.token;
   if (typeof token !== 'string' || !/^[\x21-\x7e]+$/.test(token) || token.length > 8192) fail('LOGIN_REJECTED');
   const authorization = `Bearer ${token}`;
-  const proof = await request(fetchImpl, store, PROOF_QUERY, {}, authorization, 'PROOF_FAILED');
-  if (proof.customer?.__typename !== 'Customer' || proof.storeConfig?.store_code !== store) fail('PROOF_FAILED');
-  await storeAuth(file, { authorization, store }, fileOps);
+  const accountStore = login.generateCustomerTokenV2.location_user?.store_view_code;
+  const resolvedStore = accountStore == null || accountStore === '' ? store : accountStore;
+  if (typeof resolvedStore !== 'string' || !/^b2c_\d{1,8}_vi$/.test(resolvedStore)) fail('PROOF_FAILED');
+  const proof = await request(fetchImpl, resolvedStore, PROOF_QUERY, {}, authorization, 'PROOF_FAILED');
+  if (proof.customer?.__typename !== 'Customer' || proof.storeConfig?.store_code !== resolvedStore) fail('PROOF_FAILED');
+  await storeAuth(file, { authorization, store: resolvedStore }, fileOps);
 }
 
 export async function main({ args = process.argv.slice(2), input = process.stdin, output = process.stdout, errorOutput = process.stderr, ...options } = {}) {
