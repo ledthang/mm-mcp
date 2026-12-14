@@ -76,7 +76,7 @@ const server = createServer(async (req,res) => {
       // Reject cross-origin and malformed requests before any upstream verification.
       if (post && (!process.env.MCP_SETUP_ORIGIN || req.headers.origin !== process.env.MCP_SETUP_ORIGIN))
         return send(403,{status:'ORIGIN_REJECTED'});
-      if (post && !/^application\\/x-www-form-urlencoded(?:;|$)/i.test(req.headers['content-type'] || ''))
+      if (post && !/^application\/x-www-form-urlencoded(?:;|$)/i.test(req.headers['content-type'] || ''))
         return send(415,{status:'UNSUPPORTED_CONTENT_TYPE'});
       let form;
       if (post) {
@@ -164,6 +164,7 @@ const server = createServer(async (req,res) => {
       const reply=await dispatch(state,raw,{catalogForCall});
       state.touched=Date.now();
       if (init && state.initialized && reply?.result) {
+        if (sessions.size >= 128) return send(503,{status:'SESSION_LIMIT'});
         const id=randomUUID(); sessions.set(id,state); res.setHeader('Mcp-Session-Id',id);
       }
       return send(reply ? 200 : 202,reply ?? undefined);
