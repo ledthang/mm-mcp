@@ -1,8 +1,8 @@
 # Changelog
 
-## 0.1.0 — release candidate
+## 0.1.0 — 2026-12-14
 
-Initial public versioned release candidate.
+Initial versioned release.
 
 - Ten MCP tools: guest catalog, account/cart reads, confirm-gated cart writes.
 - Native stdio and Streamable HTTP, static bearer, setup UI and browse/read-only modes.
