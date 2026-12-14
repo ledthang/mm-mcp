@@ -1,12 +1,12 @@
 #!/usr/bin/env node
 // Live WRITE gate for the cart tools — the operator runner, NOT part of `npm test`.
 //
-// STATUS 2026-11-01: NOT LIVE-VERIFIED. One authorized attempt was made and it stopped
+// HISTORICAL CLI GATE STATUS 2026-11-01: NOT LIVE-VERIFIED. One authorized attempt was made and it stopped
 // BEFORE any mutation: the tool's pre-read answered "Syntax Error: Expected Name, found
 // <EOF>" (the shipped CART_SNAPSHOT_QUERY was missing one closing brace). No ginger, nothing
 // added, mutation_count 0. The query is fixed and its syntax is now proven against the real
 // parser (scripts/cart-parse-proof.mjs, anonymous/read-only: 3/3). Until an operator runs
-// this gate and sees an exact increment, everything in src/cart.mjs is proven only by fakes
+// this specific gate and sees an exact increment, its CLI acceptance remains unproven; at that date src/cart.mjs was proven only by fakes
 // (scripts/cart.test.mjs) and by that parse proof.
 //
 // Gate (all four required, else NOTHING happens — no child, so zero requests):
