@@ -29,3 +29,7 @@ Include version/revision, transport, mode, fixed error code and a sanitized repr
 ## Releases
 
 Follow the [release readiness gate](docs/release-readiness.md). Keep package/server version aligned with the release tag. Review source/CI, verify published image identity, perform read-only deployment smoke and record outstanding limitations. Do not claim unverified upstream behavior.
+
+## Public/private boundary
+
+Do not commit or post instance-specific deployment configuration, infrastructure inventory, internal hostnames/addresses, account/store choices, client configuration, local filesystem paths, production incident records or private benchmark results. This applies to source, docs, issues, PRs, comments, release notes and CI logs. Use synthetic examples and reproducible public CI evidence only. Keep personal operational tasks in private trackers.

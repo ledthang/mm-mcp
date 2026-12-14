@@ -12,7 +12,7 @@ The operator explicitly supplied the following completed, authorized observation
 it was not rerun or independently verified in this work:
 
 - `recaptchaV3Config` had `CUSTOMER_LOGIN` disabled at observation time.
-- POST to fixed `https://online.mmvietnam.com/graphql`, Store `b2c_70010_vi`, using
+- POST to fixed `https://online.mmvietnam.com/graphql`, Store `<verified-store-code>`, using
   `mutation SignIn($email:String!,$password:String!){generateCustomerTokenV2(email:$email,password:$password){token}}`
   succeeded. A cookie-free read of `customer{__typename}` and
   `storeConfig{store_code}` with its returned Bearer proved `Customer` and the same store.

@@ -154,7 +154,7 @@ Full [documentation index](docs/README.md), including developer workflow and his
 
 ## Maturity and verification
 
-A 2026-12-12 operator-approved MCPHub exercise observed simple add, update and removal; add required an independent read. A 2026-12-14 deployment passed all seven read-only tools after reliability and transport hardening. The newer polling and ambiguous-write behavior is covered by synthetic tests, not a repeated live write exercise. This is deliberately limited evidence.
+Limited live validation observed simple cart add, update and removal. The newer polling and ambiguous-write behavior is covered by synthetic tests, not a repeated live write exercise. See the public release evidence for reproducible checks and limitations.
 
 See the [release gate](docs/release-readiness.md) for unresolved measurements and integration gaps. Report issues with sanitized reproductions only. Do not paste passwords, tokens, session IDs, addresses or private cart data.
 

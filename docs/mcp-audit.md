@@ -6,7 +6,7 @@
 
 Audit of the shipped Node.js stdio server against its declared MCP `2024-11-05` baseline, using the `mcp-builder` review criteria. This is an audit, not a runtime repair or certification of every MCP client.
 
-**Hermes interoperability was blocked by `_meta` — repaired locally 2026-11-01, Hermes session still uncertified.** Valid request metadata (`params._meta`) used to be rejected; an object `_meta` is now accepted on `initialize`, `ping`, `tools/list` and `tools/call` and then ignored. The MCP Python SDK used by Hermes reproduced the initialization failure before this fix (earlier audit run, an SDK build emitting `_meta: {}` on every method). After the fix, MCP Python SDK 2.0.0 installed in the Hermes venv was run against the shipped server: `~/.hermes/hermes-agent/venv/bin/python -B ~/.hermes/workspace/mm-sdk-check.py` → PASS, initialize / tools/list / tools/call all succeeded, negotiated `protocolVersion` `2024-11-05`, 7 tools discovered, no upstream calls made. `python3 -m pip show mcp` → `Package(s) not found: mcp` describes the system interpreter only and is irrelevant here — the SDK lives in the venv. The configured Hermes session was still not opened, so Hermes end to end remains uncertified; earlier public/account live gates exercised a hand-built client without this metadata, and their successful results did not establish Hermes compatibility.
+**Hermes interoperability was blocked by `_meta` — repaired locally 2026-11-01, Hermes session still uncertified.** Valid request metadata (`params._meta`) used to be rejected; an object `_meta` is now accepted on `initialize`, `ping`, `tools/list` and `tools/call` and then ignored. The MCP Python SDK used by Hermes reproduced the initialization failure before this fix (earlier audit run, an SDK build emitting `_meta: {}` on every method). After the fix, MCP Python SDK 2.0.0 installed in the Hermes venv was run against the shipped server: `python -B <local-sdk-check-script>` → PASS, initialize / tools/list / tools/call all succeeded, negotiated `protocolVersion` `2024-11-05`, 7 tools discovered, no upstream calls made. `python3 -m pip show mcp` → `Package(s) not found: mcp` describes the system interpreter only and is irrelevant here — the SDK lives in the venv. The configured Hermes session was still not opened, so Hermes end to end remains uncertified; earlier public/account live gates exercised a hand-built client without this metadata, and their successful results did not establish Hermes compatibility.
 
 The published surface contained seven read tools at audit time — no add, update or
 remove-cart tool existed, and fixing metadata alone would not enable cart writes. Later the
@@ -57,9 +57,9 @@ Minimal repair: validate request-level `_meta` independently of method arguments
 an unknown argument next to valid metadata still reports that argument, so tool-argument
 strictness is unchanged. `scripts/stdio.test.mjs` grew the covering checks (now 37, all
 passing, offline). **Installed-SDK regression taken after the repair:** MCP Python SDK 2.0.0
-in the Hermes venv (`~/.hermes/hermes-agent/venv`) ran initialize / tools/list / tools/call
+in the Hermes venv (`<local-virtualenv>`) ran initialize / tools/list / tools/call
 against the server and passed, negotiating `2024-11-05` with 7 tools and no upstream calls
-(`~/.hermes/workspace/mm-sdk-check.py`; that count predates the three cart write tools added
+(`<local-sdk-check-script>`; that count predates the three cart write tools added
 later the same day, so the current surface of 10 has no SDK run behind it). `python3 -m pip show mcp` →
 `WARNING: Package(s) not found: mcp` covers the system interpreter only, not that venv. The
 configured Hermes session is still **not** certified. Protocol-version handling is

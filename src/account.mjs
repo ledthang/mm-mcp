@@ -1,7 +1,7 @@
 // MM Mega Market account: authenticated READ slice only (T3 + T4a cart read).
 // Proven 2026-10-31 (primary): persistent browser restart stays on /dashboard with
 // successful customer responses; the SPA sends an Authorization header with store
-// b2c_70010_vi. Native fetch, fixed origin, GET with { Authorization, store } headers
+// <verified-store-code>. Native fetch, fixed origin, GET with { Authorization, store } headers
 // only. The query below is parse-verified via anonymous public replay (see
 // scripts/account.test.mjs "public parse regression") — a query is never shipped on
 // hope.
