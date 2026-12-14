@@ -243,6 +243,9 @@ Things to read carefully in those shapes:
     `applied_with_warnings`.
   `unknown` means the write may already have applied; this server never retries, because a
   retry of an unknown add is a possible double add.
+- Cart business outcomes (including `unknown` and upstream rejection) return normal MCP tool results with the JSON report in text content. Only pre-dispatch tool failures set `isError: true`; duplicate intents return a normal report with `dispatched: false` and `mutation_count: 0`. Always inspect `verdict`, `dispatched` and `mutation_count`; a normal MCP result does not mean the write applied.
+- After one mutation, an unchanged same-cart snapshot without upstream errors is eligible for three additional reads after 1, 2 and 4 seconds. All reads and delays share a 25-second post-read budget, retaining the approximately 75-second overall upstream ceiling. Changed cart IDs, partial/concurrent changes or read failures stop polling; no mutation is retried.
+- Add requires the exact requested SKU quantity increment. Unrelated line quantity changes make the outcome ambiguous; identical matching changes by other clients still cannot be distinguished.
 - `mutation_count` is 0 for anything refused before dispatch and exactly 1 once dispatched.
 - `updateCartItems` takes `cart_item_uid`, never `cart_item_id` (the wire documents copied
   verbatim into `src/cart.mjs` use the uid form; `cart_item_id` appears in no record).
