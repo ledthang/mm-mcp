@@ -1,0 +1,33 @@
+name: Release acceptance
+on:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - '.github/workflows/release-acceptance.yml'
+      - 'scripts/release-acceptance.sh'
+      - 'Dockerfile'
+      - 'compose.example.yml'
+      - 'src/**'
+permissions:
+  contents: read
+jobs:
+  native-image:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { runner: ubuntu-24.04, arch: amd64, node_arch: x64 }
+          - { runner: ubuntu-24.04-arm, arch: arm64, node_arch: arm64 }
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build and prove native image
+        env:
+          ARCH: ${{ matrix.arch }}
+          NODE_ARCH: ${{ matrix.node_arch }}
+        run: |
+          docker build --platform "linux/$ARCH" -t mm-mcp:acceptance .
+          test "$(docker image inspect mm-mcp:acceptance --format '{{.Architecture}}')" = "$ARCH"
+          test "$(docker run --rm --network none mm-mcp:acceptance node -p process.arch)" = "$NODE_ARCH"
+      - name: Exercise example deployment in isolation
+        run: bash scripts/release-acceptance.sh

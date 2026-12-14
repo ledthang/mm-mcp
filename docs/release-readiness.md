@@ -11,6 +11,12 @@ The project publishes bounded evidence about the software, not individual deploy
 
 Limited live observation supports simple cart add, update and removal. Current reconciliation and ambiguous outcomes have synthetic regression coverage; broader live behavior is not established. Prices, stock, address binding and quantity constraints are not guaranteed. No checkout, automatic refresh or distributed exactly-once support.
 
+## Native candidate acceptance
+
+Run **Release acceptance** from Actions on the candidate ref (or `gh workflow run release-acceptance.yml --ref <ref>` once the workflow is on the default branch). It builds that checkout separately on native Linux amd64 and arm64 runners. It neither publishes nor pulls a release tag. For evidence about a published registry image, validate its immutable digest separately.
+
+The runner uses the example Compose deployment with networking and published ports disabled. It checks health, readiness, access control and protocol tool discovery with synthetic configuration, then tests recovery by recreating the service with a corrected store. It logs loopback `tools/list` p50/p95/max latency (100 calls, concurrency 4) and peak cgroup v2 memory, including the in-container probe. These are protocol baselines, not upstream latency or production capacity measurements.
+
 ## Operator acceptance
 
 Each independent deployment must verify private network/TLS, access control, credential storage, image identity, backup and recovery, liveness/readiness, tool discovery, safe read-only smoke, and representative resource usage. See [operations](operations.md), [security](security.md), and [testing](testing.md). Live writes require separate authorization.
