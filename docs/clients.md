@@ -19,6 +19,15 @@ Add a Streamable HTTP server with URL https://your-mcp.example.com/mcp and Autho
 
 If the client insists on OAuth registration, returns a DCR HTTP 404, cannot retain session headers or only supports SSE, that configuration is incompatible. Do not disable authentication to make it connect.
 
+### Verify discovery refresh in a disposable MCPHub instance
+
+Use an isolated, synthetic MM MCP deployment and record the MCPHub version. Never call cart write tools during this check.
+
+1. Connect MCPHub to MM MCP in account mode with writes enabled. List tools through the hub: expect ten, including the three cart writes. Save the seven read tool names and input schemas.
+2. Restart MM MCP with `MCP_ALLOW_WRITES=false`, keeping account mode and the endpoint unchanged.
+3. Reload the server connection in MCPHub. Open a fresh MCP session through the hub and list tools again. Expect exactly the seven original read tools with unchanged schemas and no cart write tools. Compare the tool list returned to the client, not only the management UI count.
+4. Record pass/fail and remove the disposable connection. If stale write tools remain, do not use the hub for writes. Reconnecting the raw HTTP client is tested separately and does not prove that a given MCPHub version refreshes its cache.
+
 ## Raw HTTP contract
 
 POST /mcp requires Content-Type application/json and an Accept value including both application/json and text/event-stream. Initialize sends a JSON-RPC request with protocolVersion, clientInfo and capabilities. Capture Mcp-Session-Id from the response; send it with every subsequent call and the negotiated MCP-Protocol-Version. Send notifications/initialized after initialize (no id; expected HTTP 202). DELETE with the session id closes it. GET /mcp is unsupported (405).
