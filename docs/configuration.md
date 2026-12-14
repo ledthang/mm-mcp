@@ -63,7 +63,7 @@ Account with writes: change MCP_ALLOW_WRITES to true only after the operator app
 | Cart intent guard | 64 entries; in-process, oldest terminal entry evicted on capacity |
 | Node HTTP request receive timeout | 120 seconds; not an overall tool execution deadline |
 
-These limits are implementation constants, not configurable tuning knobs. Setup request deadlines are separate from the catalog/account/cart deadline. See [operations](operations.md) for timeouts and capacity planning.
+These limits are implementation constants, not configurable tuning knobs. Setup CLI stdin and each setup upstream request have a separate 10-second deadline; setup upstream response bodies are capped at 16 KiB. See [operations](operations.md) for timeouts and capacity planning.
 
 ## Test-only settings
 

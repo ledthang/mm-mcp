@@ -60,7 +60,7 @@ export const TOOLS = [
       "MMReadProof query (customer addressesV2 page 1 + storeConfig) on EVERY call — " +
       "no cached success. authenticated:true + observed_at are returned only after the " +
       "upstream actually shows a customer; missing or rejected credential is an error " +
-      "(REQUIRES_LOGIN: re-export the private browser session, there is no login tool " +
+      "(REQUIRES_LOGIN: use administrator setup or operator CLI, there is no login tool " +
       "here). The token itself is never printed.",
     inputSchema: { type: "object", properties: {}, additionalProperties: false },
   },

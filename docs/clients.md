@@ -27,7 +27,7 @@ Session IDs are not credentials; bearer remains required on every request. Treat
 
 ## Read-only protocol example (Python standard library)
 
-Run this from a trusted operator terminal, not in CI against a real account. Set MCP_URL to the private HTTPS endpoint. The secret is prompted without echo and not placed in process arguments. This example initializes, lists tools, pings and closes the session; it never calls a write. Use an explicit trusted CA configuration for a private CA rather than disabling certificate verification.
+Run this from a trusted operator terminal, not in CI against a real account. Set MCP_URL to the private HTTPS endpoint. The secret is prompted without echo and not placed in process arguments; redirects are refused. This example initializes, lists tools, pings and closes the session; it never calls a write. Use an explicit trusted CA configuration for a private CA rather than disabling certificate verification.
 
 ```python
 import getpass
@@ -36,6 +36,14 @@ import os
 import urllib.request
 
 url = os.environ["MCP_URL"]  # e.g. https://your-mcp.example.com/mcp
+if not url.startswith("https://"):
+    raise ValueError("Use the private HTTPS endpoint")
+
+class NoRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, hdrs, newurl):
+        return None
+
+opener = urllib.request.build_opener(NoRedirect())
 headers = {
     "Authorization": "Bearer " + getpass.getpass("MCP token: "),
     "Content-Type": "application/json",
@@ -45,7 +53,7 @@ headers = {
 def request(method, payload=None):
     body = None if payload is None else json.dumps(payload).encode()
     req = urllib.request.Request(url, data=body, headers=headers, method=method)
-    with urllib.request.urlopen(req, timeout=150) as resp:
+    with opener.open(req, timeout=150) as resp:
         raw = resp.read()
         return resp.headers, json.loads(raw) if raw else None
 
@@ -88,6 +96,10 @@ The server has three separate outcome layers:
 For writes, a normal MCP result means the server returned a report, not that the change succeeded. Inspect verdict, dispatched, mutation_count and duplicate_intent. See [cart operations](cart-operations.md). A missing/malformed report after dispatch must be treated as unknown.
 
 Use params._meta only as an object; accepted metadata is ignored. Do not send arbitrary additional arguments or invent a cart ID.
+
+## Native HTTP (without Docker)
+
+Run node src/http.mjs with the variables from [configuration](configuration.md) exported by your private service manager or environment file. The default bind is 127.0.0.1:3000; keep it private and use a reverse proxy for remote TLS. Use a dedicated unprivileged OS account and protected MM_AUTH_FILE. Docker-only defaults such as /data/auth.json do not apply to native execution.
 
 ## Local stdio
 

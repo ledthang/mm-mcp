@@ -35,3 +35,19 @@ without separate approval.
 - No checkout/orders, auto credential refresh, OAuth or GET SSE. Arm64 runtime smoke not recorded.
 
 The initial release is a limited self-hosted integration, not a guarantee of upstream compatibility.
+
+## Operator production acceptance checklist
+
+Before exposing an instance to a trusted production client:
+
+- [ ] Private network/TLS proxy and separate administrator access rules are configured.
+- [ ] Independent secrets generated; config and credential volume protected.
+- [ ] Approved immutable image revision recorded; restart/rollback path understood.
+- [ ] Liveness, readiness, expected tool count and actual client smoke pass.
+- [ ] Mode and write capability match the trust boundary; automated replay disabled.
+- [ ] Backup/restore procedure and incident owner established.
+- [ ] Resource/latency measurements collected for this deployment.
+
+These are deployment-specific operator gates, not automatically satisfied by CI or
+this repository's historical smoke test. See [security](security.md),
+[operations](operations.md) and [configuration](configuration.md).

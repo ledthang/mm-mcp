@@ -27,11 +27,9 @@ so inherited auth paths, proxy settings and `NODE_OPTIONS` cannot activate live 
 
 ## Assertions
 
-- Exactly the seven shipped read tools existed at capture time; three cart write tools were
-  added later on 2026-11-01 (surface is ten now). This walk still covers reads only, so
-  nothing here evidences a cart write. No checkout, address selection, recipe or nutrition
-  tool is available. Unknown write calls fail locally with JSON-RPC `-32602`, without
-  upstream traffic.
+- The current stdio surface has ten tools. This walk exercises seven read tools only; the
+  three cart writes are not invoked. Unknown tool calls fail locally with JSON-RPC -32602.
+  No checkout, address selection, recipe or nutrition tool is available.
 - Synthetic profile requires six eggs and has two eggs in inventory. Generic
   product selection is ambiguous; exact SKU still cannot establish eggs per box.
   Unknown or mismatched conversions remain blocked. Only an explicit **synthetic**
@@ -51,8 +49,7 @@ so inherited auth paths, proxy settings and `NODE_OPTIONS` cannot activate live 
   unchanged after proposals, failures and rejected writes. Fixture upstream rows
   also remain unchanged. This proves non-mutation in the fixture only.
 - Multiple exact-detail products, SKU mismatch, empty search, store mismatch,
-  missing cart, GraphQL errors and invalid arguments fail closed. Actual server
-  tool errors are `isError` plus text codes, **not** structured MCP error objects.
+  missing cart, GraphQL errors and invalid arguments fail closed. Read tool errors are `isError` plus text codes; cart write reports use a separate JSON contract (not exercised here).
   The consumer normalizes their code into `{ blocked: true, code }`; ambiguity
   and conversion blocks are local consumer decisions, not invented server tools.
 - Every successful read has a parseable timestamp within the child lifetime.

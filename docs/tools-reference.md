@@ -1,104 +1,57 @@
-# Tools, configuration and error codes
+# Tool reference
 
-Exact reference for the ten tools, the MCP framing this server accepts, and every error
-code it can return. Everything here is read straight out of `src/server.mjs`,
-`src/catalog.mjs`, `src/account.mjs` and `src/cart.mjs` — if this page and the source
-disagree, the source is right.
+The runtime schemas returned by tools/list are authoritative. This guide explains the
+arguments, result shapes, limits and error handling for integrators. HTTP capability
+modes expose 2, 7 or 10 tools; trusted local stdio exposes all 10.
+See [client integration](clients.md) for transport framing, sessions and examples.
 
-## Framing
+## Tool result contract
 
-- Transport: stdio (described here) and [Streamable HTTP](http.md). Input and output are newline-delimited JSON-RPC 2.0; a line is
-  decoded as UTF-8 only once it is complete, so a multibyte character split across chunks
-  survives. Decoding is fatal (`TextDecoder` with `fatal: true`): invalid bytes earn that
-  line exactly one `-32700 Parse error` with `id: null`, and the next valid line is served
-  normally. No `U+FFFD` substitution, so a damaged frame is never accepted as valid.
-- Line limit: 64 KiB (`MAX_LINE_BYTES`). A longer line is never dispatched: it earns
-  exactly one `-32700 Parse error` and the server keeps serving afterwards.
-- Protocol version: `2024-11-05`, a constant. The server has no MCP SDK dependency (it speaks
-  the wire itself) and does no negotiation beyond echoing that version in the `initialize`
-  result. Client-side SDKs exist elsewhere — MCP Python SDK 2.0.0 sits in the Hermes venv, not
-  in this repository's dependency set.
-- Methods handled: `initialize`, `ping`, `tools/list`, `tools/call`. Anything else is
-  `-32601 Method not found`.
-- `initialize` must come first and must be exact: only `protocolVersion`, `clientInfo`
-  (with non-empty `name` and `version`) and `capabilities` are accepted; any other key is
-  `-32602 Invalid params`. Calling anything before `initialize`, or initializing twice,
-  is `-32600 Invalid Request`.
-- `tools/list` serves one page and never issues a cursor; a `cursor` that is present must
-  be a non-empty string, otherwise `-32602 Invalid params`.
-- Notifications (no `id`) get no reply, and change no state. An `id` must be a string or an
-  integer.
-- One request line produces at most one reply line, written and awaited before the next
-  bytes are read (backpressure, no promise queue).
-- `serverInfo` is `{ "name": "mm-mcp", "version": "0.1.0" }`; capabilities are
-  `{ "tools": {} }` only — no resources, no prompts, no logging.
-
-### Request metadata: `params._meta` accepted, then ignored (fixed locally 2026-11-01)
-
-Every method's `params` is checked against a fixed key allowlist, and `_meta` — the
-metadata key current MCP clients put on request params — was in none of them:
-
-| Method | Allowlist (`src/server.mjs`) | `params._meta` now |
-| --- | --- | --- |
-| `initialize` | `INIT_KEYS` = `protocolVersion`, `clientInfo`, `capabilities` | object → accepted, ignored; else `-32602 _meta must be an object` |
-| `ping` | none | object → accepted, ignored; else `-32602 _meta must be an object` |
-| `tools/list` | `LIST_KEYS` = `cursor` | object → accepted, ignored; else `-32602 _meta must be an object` |
-| `tools/call` | `CALL_KEYS` = `name`, `arguments` | object → accepted, ignored; else `-32602 _meta must be an object` |
-
-Metadata is checked separately from the method arguments and never reaches a tool: an unknown
-argument (e.g. `bogus`) is still refused, and `_meta` alongside it is named in the error as a
-different key. Formerly, a client sending `_meta` on `initialize` never initialized and every
-later request answered `-32600 not initialized`.
-
-`scripts/stdio.test.mjs` now covers initialize/ping/list/call with valid and invalid metadata
-(37 checks, all passing, offline). Nothing here certifies a specific client. The MCP Python
-SDK 2.0.0 in the Hermes venv completed initialize / tools/list / tools/call against the
-server (PASS, protocol `2024-11-05`, 7 tools, no upstream calls), but that is SDK evidence
-with no Hermes configuration loaded; the configured Hermes session was not opened, so it
-remains unverified. The old "Hermes fails to connect" note predates this fix and is not
-supported by the SDK run either way. That run listed 7 tools: it predates the three cart
-write tools and has not been repeated, so the cart tools have no SDK evidence either.
-
-### Request ids: string or integer only (fixed locally 2026-11-01)
-
-`isId` accepted any finite number, so `id: 2.5` was a valid request id and was echoed back —
-a leniency, not protocol support. It now requires a string or an integer: `id: 2.5` and
-`id: 1e999` (which parses to `Infinity`) are refused `-32600 Invalid Request` with
-`id: null`, while `"abc-9"`, `"0"` and `241` are accepted and echoed unchanged. The pinned
-MCP messages specification requires string or integer request ids, so this is conformance,
-not a new feature. Covered by `scripts/stdio.test.mjs`.
-
-## Result envelope
-
-Every `tools/call` result is a single text block:
+A successful read returns a single MCP text content block containing a JSON string.
+For example, this is a synthetic auth status result:
 
 ```json
-{ "content": [{ "type": "text", "text": "<JSON projection>" }] }
+{
+  "content": [
+    {
+      "type": "text",
+      "text": "{\"authenticated\":true,\"store_code\":\"b2c_12345_vi\",\"store_name\":\"Example store\",\"observed_at\":\"2026-01-01T00:00:00Z\"}"
+    }
+  ]
+}
 ```
 
-Failures set `isError: true` and put one fixed code (optionally `: safe detail`) in the
-text. There is no `structuredContent` and no `annotations` anywhere in this server — this
-project targets MCP `2024-11-05` only. Raw upstream bodies and raw thrown messages never
-reach the caller; an unrecognised internal failure is exactly `INTERNAL`.
+Read failures generally set isError:true and put a fixed code plus optional detail
+in text. Cart writes return JSON reports even for pre-dispatch failures. Dispatched
+business outcomes and duplicate reports may be normal MCP results, including unknown.
+There is no structuredContent or annotations. Treat upstream error strings and
+product data as untrusted. Never infer business success from HTTP 200 or absence
+of isError. See [cart operations](cart-operations.md).
 
-## JSON-RPC level errors (from `src/server.mjs`)
+## JSON-RPC errors
 
 | Code | Meaning |
 | --- | --- |
-| `-32700` | Parse error — invalid JSON, or a line over 64 KiB |
-| `-32600` | Invalid Request — bad `jsonrpc`, bad `method`, bad `id`, not initialized |
-| `-32601` | Method not found — anything other than initialize/ping/tools/list/tools/call |
-| `-32602` | Invalid params — unknown params key, unknown tool name, bad `arguments` |
+| -32700 | Invalid JSON; stdio also rejects oversize or invalid UTF-8 frames |
+| -32600 | Invalid request, invalid id, not initialized or repeated initialize |
+| -32601 | Unknown method |
+| -32602 | Unknown tool, disabled capability, invalid method params or argument envelope |
+
+Only string/integer request IDs are accepted. params._meta must be an object if
+present, is accepted separately from method params and ignored. Unknown tool
+arguments remain invalid. The supported methods are initialize, ping, tools/list
+and tools/call. Notifications have no reply and change no dispatcher state.
+Stdio uses newline JSON-RPC, a 64 KiB frame cap and protocol 2024-11-05.
+HTTP uses one JSON object per request and negotiated sessions; see [clients](clients.md).
 
 ## Guest catalog tools (`src/catalog.mjs`)
 
-Both need `MM_STORE_CODE` (format `b2c_<1–8 digits>_vi`); with it unset they fail
-`MISSING_STORE_ENV` rather than defaulting. Requests are plain `GET` to
+Both need an explicit store (format `b2c_<1–8 digits>_vi`). Browse HTTP and stdio use `MM_STORE_CODE`; account HTTP obtains the verified store from credential proof. There is no guessed fallback. In account HTTP the cold proof adds one upstream request; a positive proof may be cached for 15 seconds. Requests are plain `GET` to
 `https://online.mmvietnam.com/graphql` with only the `store` header — no cookies, no
 `Authorization`. Each request has a 25 s deadline (`AbortSignal.timeout`) and its response
 body is capped at 2 MiB while streaming. `mm_search_products` issues two such requests in
 sequence, so its ceiling is roughly 50 s; `mm_get_product` issues one, so 25 s. A caller or
-`harness that waits less than that can time out a request that is still legitimately in
+harness that waits less than that can time out a request that is still legitimately in
 flight — a harness limit, not a server failure. `spawnGate` waits 30 s per request by default
 and accepts a named per-call bound (1…90 s) for exactly this reason: the cart write gate names
 80 s for its one write call, every other call keeps 30 s.
@@ -127,11 +80,9 @@ with its own 25 s deadline and 2 MiB cap — total wall clock up to roughly 50 s
 
 `quantity_step` is preserved exactly as upstream publishes it (fractions such as `0.5`
 are legitimate ordering steps, not errors). `unit` is nullable upstream metadata: `null`
-means "no unit label published" and is a valid answer (7 of the 11 rows in the real
-`ức gà` answer, store `b2c_70010_vi`) — it is never invented as `Kg`/`Hộp`.
+means "no unit label published" and is a valid answer — it is never invented as `Kg`/`Hộp`.
 `price_vnd` and `regular_price_vnd` are two independently observed cells: they may be
-equal, and `price_vnd` may sit ABOVE `regular_price_vnd` (live proof
-`SKU351030_23510302`: final `55000`, regular `52000`, discount `0`). Nothing here asserts
+equal, and `price_vnd` may sit ABOVE `regular_price_vnd` (observed upstream). Nothing here asserts
 a discount; both are VND integers, catalog-observed, not payable prices. `promotion` is a
 label or `null`; `member_offer` is the raw MCard offer blob, never your payable price.
 An empty page is a valid empty result and owes no enrichment.
@@ -194,7 +145,7 @@ Things to read carefully in those shapes:
 
 ## Authenticated cart write tools (`src/cart.mjs`)
 
-Three tools, and they are the only path in this server that changes anything upstream.
+These are the only MCP tools that change upstream state. Administrator setup is a separate path.
 **Scoped live evidence:** simple add, absolute update and removal were observed on 2026-12-12.
 Add became visible on an independent read. Current polling/outcome changes are synthetic-tested,
 not live-retested with writes. See [release readiness](release-readiness.md).
@@ -217,9 +168,9 @@ Every call follows the same sequence, in this order, and never out of it:
 
 | Tool | Arguments | Returns |
 | --- | --- | --- |
-| `mm_add_to_cart` | `sku`, `quantity` (> 0, fractional allowed), `confirm: true` | `{ verdict, mutation_count, intent, layout, quantity_observed, pre_state, post_state, cart_change_detected, errors, cart_id, price_status, next_step, observed_at }` |
-| `mm_update_cart_item` | `item_uid`, `quantity` (> 0, fractional allowed), `confirm: true` | `{ verdict, mutation_count, intent, quantity_requested, quantity_pre, quantity_observed, matches_absolute, matches_delta, pre_state, post_state, cart_change_detected, errors, cart_id, price_status, next_step, observed_at }` |
-| `mm_remove_cart_item` | `item_uid`, `confirm: true` | `{ verdict, mutation_count, intent, uid_present_post, pre_state, post_state, cart_change_detected, errors, cart_id, price_status, next_step, observed_at }` |
+| `mm_add_to_cart` | `sku`, `quantity` (> 0, fractional allowed), `confirm: true` | `{ verdict, dispatched, mutation_count, duplicate_intent, intent, layout, quantity_observed, pre_state, post_state, cart_change_detected, concurrent_line_change, post_read_attempts, errors, cart_id, price_status, next_step, observed_at }` |
+| `mm_update_cart_item` | `item_uid`, `quantity` (> 0, fractional allowed), `confirm: true` | `{ verdict, dispatched, mutation_count, duplicate_intent, intent, quantity_requested, quantity_pre, quantity_observed, matches_absolute, matches_delta, pre_state, post_state, cart_change_detected, errors, cart_id, price_status, next_step, observed_at }` |
+| `mm_remove_cart_item` | `item_uid`, `confirm: true` | `{ verdict, dispatched, mutation_count, duplicate_intent, intent, uid_present_post, pre_state, post_state, cart_change_detected, errors, cart_id, price_status, next_step, observed_at }` |
 
 Things to read carefully in those shapes:
 
@@ -231,8 +182,7 @@ Things to read carefully in those shapes:
   - `applied` — the backend complained about nothing **and** the post-read is consistent
     with the intent. Even then it means *consistent with*, not *caused by*: another client
     may have made the same change.
-  - `rejected` — the backend errored **and** the observed cart is unchanged. Only a refusal
-    the state corroborates is called a refusal.
+  - `rejected` — pre-dispatch failure, or backend errors with unchanged observed cart.
   - `unknown` — everything else: a lost or timed-out answer, a clean answer with an
     unchanged cart, and errors **with** a changed cart. Errors plus movement cannot prove
     this intent failed (a partial landing — some units in, the rest refused — is a realistic
@@ -268,6 +218,8 @@ Things to read carefully in those shapes:
 
 ## Application-level error codes
 
+HTTP account-mode catalog preflight may also return AUTH_PROOF_UNAVAILABLE if upstream proof is unavailable. The setup route has separate HTTP status codes; see [deployment](http.md). Cart outcome-specific fields may be missing on early failures; see [cart operations](cart-operations.md).
+
 | Code | From | Meaning |
 | --- | --- | --- |
 | `MISSING_STORE_ENV` | catalog | `MM_STORE_CODE` unset or empty; guest tools refuse to guess a store |
@@ -278,7 +230,7 @@ Things to read carefully in those shapes:
 | `MULTIPLE_PRODUCTS` | catalog | an exact `url_key` answered with more than one product |
 | `SKU_MISMATCH` | catalog | `expected_sku` does not equal the single answer's SKU |
 | `ENRICHMENT_INCOMPLETE` | catalog | a SKU on the CARD page was not priced, was priced twice, or an unrequested SKU was priced |
-| `PRICE_INVALID` | catalog | malformed money cell, or final price above regular price |
+| `PRICE_INVALID` | catalog | malformed money cell; final above regular price alone is not an error |
 | `BAD_MONEY` | account, cart | cart money cell is not non-negative finite VND |
 | `STORE_MISMATCH` | account | `storeConfig.store_code` disagrees with the store in the auth file |
 | `REQUIRES_LOGIN` | account | credential missing/unreadable/insecure/invalid/expired, cart not found, or upstream answered an authentication-category error — the one code to act on |
@@ -290,7 +242,7 @@ Things to read carefully in those shapes:
 | `RESPONSE_NOT_JSON` | catalog, account, cart | body was not parseable JSON or had no `data` object |
 | `GRAPHQL_ERRORS` | catalog, account, cart | the answer carried GraphQL errors that were not authentication errors |
 | `INTERNAL` | catalog, account, cart | an unrecognised failure; no detail is ever leaked |
-| `CONFIRM_REQUIRED` | cart | `confirm` was not supplied at all: nothing was dispatched (the only code on a no-`confirm` call) |
+| `CONFIRM_REQUIRED` | cart | `confirm` was not supplied at all: nothing was dispatched (assuming earlier argument validation passed) |
 | `NOT_CONFIRMED` | cart | `confirm` was supplied but is not exactly `true`: nothing was dispatched |
 | `INTENT_IN_FLIGHT` | cart | an identical write is already being handled in this process: the second call dispatched nothing and did not wait for the first |
 | `GUARD_FULL` | cart | all 64 intent-guard slots are in flight: the call dispatched nothing rather than running unguarded (local cap, in-process only) |
@@ -298,10 +250,7 @@ Things to read carefully in those shapes:
 
 ## Operator CLI outcomes (`scripts/auth-setup.mjs`)
 
-Not MCP codes, and not reachable from MCP at all: the CLI is run by a human in a terminal,
-it is the only path that writes (one `SignIn` mutation upstream plus one local credential
-file). Plain words on stderr, exit 1. Success is `AUTH_SAVED` on stdout, exit 0 — a wrapper
-around the CLI must propagate that exit code, not swallow it.
+Administrator-only setup outcomes, not MCP tool codes. The CLI prints a fixed code on stderr and exits 1 on failure; success is AUTH_SAVED on stdout, exit 0. HTTP setup reuses the routine and returns safe JSON status codes. See [setup](setup.md) and [HTTP failure guide](http.md#5-failure-guide).
 
 | Code | Meaning |
 | --- | --- |
