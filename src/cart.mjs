@@ -252,7 +252,12 @@ class CartError extends Error {
   }
 }
 
-export function createCart({ fetchImpl = globalThis.fetch, env = process.env } = {}) {
+export function createCart({
+  fetchImpl = globalThis.fetch, env = process.env,
+  postReadDelaysMs = [1000, 2000, 4000],
+  postReadBudgetMs = POST_TIMEOUT_MS,
+  sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
+} = {}) {
   // Credential loading is REUSED from src/account.mjs (same path resolution, same strict
   // file/parent validation, same REQUIRES_LOGIN discipline) — no second implementation of it
   // here. The transport is this module's own POST, because a mutation must not be sent as a
@@ -302,14 +307,14 @@ export function createCart({ fetchImpl = globalThis.fetch, env = process.env } =
   // credential problem is REQUIRES_LOGIN and is detected locally before any request.
   // Every transport/status/size/JSON/GraphQL failure is exactly one fixed code, and the
   // response stream is always released before throwing.
-  async function gql(auth, query, variables = {}) {
+  async function gql(auth, query, variables = {}, timeoutMs = POST_TIMEOUT_MS) {
     let res;
     try {
       res = await fetchImpl(GRAPHQL_URL, {
         method: "POST",
         headers: { "content-type": "application/json", Authorization: auth.authorization, store: auth.store },
         body: JSON.stringify({ query, variables }),
-        signal: AbortSignal.timeout(POST_TIMEOUT_MS),
+        signal: AbortSignal.timeout(timeoutMs),
       });
     } catch (e) {
       const name = e && typeof e === "object" ? e.name : undefined;
@@ -424,8 +429,8 @@ export function createCart({ fetchImpl = globalThis.fetch, env = process.env } =
     lines: s.lines,
   });
 
-  async function readSnapshot(auth, stage) {
-    const data = await gql(auth, CART_SNAPSHOT_QUERY, {}); // REQUIRES_LOGIN / transport codes, no raw body
+  async function readSnapshot(auth, stage, timeoutMs = POST_TIMEOUT_MS) {
+    const data = await gql(auth, CART_SNAPSHOT_QUERY, {}, timeoutMs); // REQUIRES_LOGIN / transport codes, no raw body
     const s = projectSnapshot(data); // throws BAD_UPSTREAM_DATA / REQUIRES_LOGIN / BAD_MONEY
     return { stage, id: s.id, summary: summarize(s) };
   }
@@ -470,18 +475,33 @@ export function createCart({ fetchImpl = globalThis.fetch, env = process.env } =
   // add merge-vs-new-line: compare the PRE snapshot (does the sku already sit in a line?)
   // against the POST snapshot. Both are owner-bound reads; causality is still not provable
   // (another client may have added the same sku), which the report states.
+  // Compare quantities by uid/sku, not prices (promotions may legitimately reprice).
+  // A concurrent unrelated line change makes attribution ambiguous.
+  const otherLines = (summary, isTarget) => summary.lines.filter((l) => !isTarget(l))
+    .map(({ uid, sku, quantity }) => ({ uid, sku, quantity }))
+    .sort((a, b) => a.uid.localeCompare(b.uid));
+  const qtyFor = (summary, sku) => summary.lines.filter((l) => l.sku === sku)
+    .reduce((total, l) => total + l.quantity, 0);
+  const equalQty = (a, b) => Math.abs(a - b) <= 1e-9;
+  const stateData = ({ line_count, total_quantity, grand_total_vnd, lines }) =>
+    ({ line_count, total_quantity, grand_total_vnd, lines: [...lines].sort((a, b) => a.uid.localeCompare(b.uid)) });
+  const unchanged = (pre, post) => same(stateData(pre.summary), stateData(post.summary));
+
   function checkAdd(pre, post, intent) {
     const preHas = pre.lines.some((l) => l.sku === intent.sku);
     const postRows = post.lines.filter((l) => l.sku === intent.sku);
     if (postRows.length === 0) return { ok: false, layout: "not_in_cart", quantity_observed: null };
     const layout = preHas ? "same_or_merged (pre already had the sku)" : "new_line (sku absent from pre)";
     const q = postRows.length === 1 ? postRows[0].quantity : postRows.map((r) => r.quantity);
-    return { ok: true, layout, quantity_observed: q };
+    return { ok: equalQty(qtyFor(post, intent.sku) - qtyFor(pre, intent.sku), intent.quantity), layout, quantity_observed: q };
   }
 
   async function callTool(name, args) {
     const text = (o) => ({ content: [{ type: "text", text: JSON.stringify(o) }] });
     const fail = (o) => ({ content: [{ type: "text", text: JSON.stringify(o) }], isError: true });
+    const outcome = (o) => text(o); // business/ambiguous outcomes are not MCP argument errors
+    let dispatched = false;
+    let dispatchedContext = null;
     let held = null; // the guard key this invocation claimed; set before any dispatch can happen
     try {
       // ---- 1. arguments: strict, and no request is made for a bad argument
@@ -553,16 +573,17 @@ export function createCart({ fetchImpl = globalThis.fetch, env = process.env } =
         if (prior.inFlight) {
           // an identical intent is being handled right now: do NOT dispatch a second copy and
           // do not wait for it — its outcome is not this call's to invent
-          return fail({
+          return outcome({
             tool: name, verdict: "unknown", mutation_count: 0, dispatched: false, duplicate_intent: true,
             code: "INTENT_IN_FLIGHT",
             intent, cart_id: "not exposed (owner-bound, resolved internally)",
             next_step: "an identical write is already in flight from this process — re-read with mm_get_cart to see whether it landed; this call dispatched nothing and will not wait",
           });
         }
-        return fail({
+        return outcome({
           tool: name,
           verdict: prior.report.verdict,
+          dispatched: false,
           mutation_count: 0,
           duplicate_intent: true,
           intent,
@@ -596,6 +617,8 @@ export function createCart({ fetchImpl = globalThis.fetch, env = process.env } =
 
       let root;
       let errors = [];
+      dispatchedContext = { tool: name, intent, pre_state: pre.summary };
+      dispatched = true;
       try {
         root = await dispatchMutation(auth, docName, doc, variables); // exactly one mutation
         errors = collectErrors(docName, root);
@@ -606,6 +629,7 @@ export function createCart({ fetchImpl = globalThis.fetch, env = process.env } =
           tool: name,
           verdict: "unknown",
           mutation_count: 1, // dispatched once; whether it applied is not known
+          dispatched: true,
           duplicate_intent: false,
           intent,
           dispatch: { code, detail: e instanceof CartError && e.detail ? e.detail : "" },
@@ -617,13 +641,31 @@ export function createCart({ fetchImpl = globalThis.fetch, env = process.env } =
           next_step: "the mutation may already have applied — re-read with mm_get_cart to see the current state; this tool never auto-retries, and a second dispatch would risk a double add",
         };
         settle(key, report);
-        return fail(report);
+        return outcome(report);
       }
 
       // ---- 6. POST-READ: fresh, owner-bound, the authority for the verdict
       let post;
+      let postReadAttempts = 0;
+      const deadline = performance.now() + postReadBudgetMs;
+      const observe = async () => {
+        const remaining = Math.floor(deadline - performance.now());
+        if (remaining < 1) throw new CartError("POST_READ_BUDGET_EXHAUSTED");
+        postReadAttempts += 1;
+        return readSnapshot(auth, "post", Math.min(POST_TIMEOUT_MS, remaining));
+      };
       try {
-        post = await readSnapshot(auth, "post");
+        post = await observe();
+        // Poll only a clean, unchanged, same-owner cart. A changed snapshot may be
+        // partial application or concurrent activity; never wait it into a success.
+        // All post reads AND sleeps share the original 25s post-read budget.
+        for (const delay of postReadDelaysMs) {
+          if (errors.length || pre.id !== post.id || !unchanged(pre, post)) break;
+          if (deadline - performance.now() <= delay + 1) break;
+          await sleep(delay);
+          if (deadline - performance.now() < 1) break;
+          post = await observe();
+        }
       } catch (e) {
         const report = {
           tool: name,
@@ -632,7 +674,9 @@ export function createCart({ fetchImpl = globalThis.fetch, env = process.env } =
           duplicate_intent: false,
           intent,
           pre_state: pre.summary,
-          post_state: null,
+          post_state: post?.summary ?? null,
+          post_read_attempts: postReadAttempts,
+          dispatched: true,
           post_read: { code: e instanceof CartError ? e.code : "INTERNAL", detail: e instanceof CartError && e.detail ? e.detail : "" },
           cart_change_detected: null,
           errors,
@@ -640,13 +684,12 @@ export function createCart({ fetchImpl = globalThis.fetch, env = process.env } =
           next_step: "one mutation was dispatched and could not be observed afterwards — re-read with mm_get_cart; this tool never auto-retries",
         };
         settle(key, report);
-        return fail(report);
+        return outcome(report);
       }
 
       // ---- 7. verdict from observed state, never from HTTP 200 or mutation completion
       // Compare DATA only: summary carries observed_at, so a raw compare would always differ.
-      const cartChanged = !same({ lc: pre.summary.line_count, tq: pre.summary.total_quantity, gt: pre.summary.grand_total_vnd, ln: pre.summary.lines },
-                                { lc: post.summary.line_count, tq: post.summary.total_quantity, gt: post.summary.grand_total_vnd, ln: post.summary.lines });
+      const cartChanged = !unchanged(pre, post);
       if (pre.id !== post.id) {
         const report = {
           tool: name,
@@ -657,13 +700,15 @@ export function createCart({ fetchImpl = globalThis.fetch, env = process.env } =
           pre_state: pre.summary,
           post_state: post.summary,
           cart_change_detected: cartChanged,
+          dispatched: true,
+          post_read_attempts: postReadAttempts,
           note: "the resolved cart changed between the pre-read and the post-read — attribution is not possible; never retarget",
           errors,
           cart_id: "not exposed (owner-bound, resolved internally)",
           next_step: "re-read with mm_get_cart; this tool never auto-retries",
         };
         settle(key, report);
-        return fail(report);
+        return outcome(report);
       }
 
       let ok = false;
@@ -698,6 +743,9 @@ export function createCart({ fetchImpl = globalThis.fetch, env = process.env } =
       //             own: errors WITH a changed cart cannot prove this intent failed (a partial
       //             application — some units in, the rest refused — is a realistic answer),
       //             and a clean answer with an unchanged cart claims what was not observed.
+      const isTarget = name === "mm_add_to_cart" ? (l) => l.sku === intent.sku : (l) => l.uid === intent.item_uid;
+      const concurrentChange = !same(otherLines(pre.summary, isTarget), otherLines(post.summary, isTarget));
+      if (concurrentChange) ok = false;
       const corroboratedRejection = errors.length > 0 && !cartChanged;
       const verdict = ok ? "applied" : corroboratedRejection ? "rejected" : "unknown";
       const report = {
@@ -708,6 +756,8 @@ export function createCart({ fetchImpl = globalThis.fetch, env = process.env } =
         duplicate_intent: false,
         intent,
         ...detail,
+        concurrent_line_change: concurrentChange,
+        post_read_attempts: postReadAttempts,
         pre_state: pre.summary,
         post_state: post.summary,
         cart_change_detected: cartChanged,
@@ -723,7 +773,7 @@ export function createCart({ fetchImpl = globalThis.fetch, env = process.env } =
         observed_at: new Date().toISOString(),
       };
       settle(key, report);
-      return verdict === "applied" ? text(report) : fail(report);
+      return outcome(report);
     } catch (e) {
       // Fixed code only — an upstream body, a raw thrown message or the credential never
       // appear here. The account loader throws AccountError (REQUIRES_LOGIN etc.); map its
@@ -736,6 +786,12 @@ export function createCart({ fetchImpl = globalThis.fetch, env = process.env } =
       // AccountError message (which can name a path) is mapped to its code, never echoed.
       // Nothing was dispatched, so the claim is released: a later honest retry of an intent
       // that never reached the backend must not be answered "already dispatched" forever.
+      if (dispatched) {
+        const report = { ...dispatchedContext, verdict: "unknown", mutation_count: 1, dispatched: true,
+          code: "INTERNAL", next_step: "re-read with mm_get_cart; never auto-retry" };
+        if (held) settle(held, report);
+        return outcome(report);
+      }
       if (held) releaseGuard(held);
       return fail({ tool: name, verdict: "rejected", mutation_count: 0, dispatched: false, code, detail, next_step: "nothing was dispatched — re-read with mm_get_cart, fix what is named, then retry" });
     }

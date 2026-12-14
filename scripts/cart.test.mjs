@@ -55,7 +55,7 @@ const snap = ({ id = "cart1", items = [], total_quantity = items.reduce((s, l) =
 
 // A fetch that answers by request kind. `plan` is a map: { snapshot:[...], add:[...], update:[...], remove:[...] },
 // each an ordered list of responses (or {status} / Error). Consumption is per-kind, independent.
-function mk(plan, env = credEnv()) {
+function mk(plan, env = credEnv(), options = {}) {
   const calls = [];
   const used = { snapshot: 0, add: 0, update: 0, remove: 0 };
   const fetchImpl = async (url, init) => {
@@ -94,7 +94,7 @@ function mk(plan, env = credEnv()) {
     // wrapped, so every fake answer has the real shape instead of a convenient one.
     return new Response(JSON.stringify(isObj(resolved) && "data" in resolved ? resolved : { data: resolved ?? {} }), { status: 200 });
   };
-  const cart = createCart({ fetchImpl, env });
+  const cart = createCart({ fetchImpl, env, postReadDelaysMs: [], ...options });
   const kindCounts = () => ({ ...used });
   const beyondCount = () => calls.filter((c) => c.beyond).length;
   return { cart, calls, kindCounts, beyondCount, run: (name, args = {}) => cart.callTool(name, args) };
@@ -298,7 +298,7 @@ async function main() {
     assert.deepEqual({ ...counts }, { snapshot: 64, update: 0, beyond: 0 }, "the 65th made no request");
     held.open(); opened = true;
     const rs = (await Promise.all(all)).map((r) => JSON.parse(r.content[0].text));
-    assert.equal(rs.filter((p) => p.verdict === "applied").length, 64, "all 64 intents applied: " + JSON.stringify(rs.reduce((m, p) => { const k = String(p.code ?? p.verdict); m[k] = (m[k] ?? 0) + 1; return m; }, {})));
+    assert.equal(rs.filter((p) => p.verdict === "unknown").length, 64, "all 64 concurrent intents are ambiguous: " + JSON.stringify(rs.reduce((m, p) => { const k = String(p.code ?? p.verdict); m[k] = (m[k] ?? 0) + 1; return m; }, {})));
     assert.deepEqual({ ...counts }, { snapshot: 128, update: 64, beyond: 0 }, "no duplicate dispatch, no extra read");
   });
 
@@ -488,6 +488,83 @@ async function main() {
     const bodies = muts.map((m) => m.init.body).join("");
     assert.ok(!/cart_item_id/.test(bodies), "line addressed by cart_item_uid, never cart_item_id");
     assert.ok(![a, b, c].map((x) => JSON.stringify(x)).join("").includes("cart1"), "the resolved cart id is never emitted in a report");
+  });
+
+  await t("delayed visibility for all three writes: poll reads only, exactly one mutation", async () => {
+    const cases = [
+      ["add", "mm_add_to_cart", { sku: "SKU_A", quantity: 3 }, [], [{ ...L1, quantity: 3 }], "addProductsToCart"],
+      ["update", "mm_update_cart_item", { item_uid: "u1", quantity: 5 }, [L1], [{ ...L1, quantity: 5 }], "updateCartItems"],
+      ["remove", "mm_remove_cart_item", { item_uid: "u1" }, [L1], [], "removeItemFromCart"],
+    ];
+    for (const [kind, name, args, before, after, root] of cases) {
+      const sleeps = [];
+      const { run, calls, beyondCount } = mk({
+        snapshot: [snap({ items: before }), snap({ items: before }), snap({ items: after })],
+        [kind]: [{ [root]: { cart: { items: [] }, user_errors: [] } }],
+      }, credEnv(), { postReadDelaysMs: [1000, 2000, 4000], sleep: async (ms) => { sleeps.push(ms); } });
+      const r = await run(name, { ...args, confirm: true });
+      assert.notEqual(r.isError, true);
+      assert.equal(payload(r).verdict, "applied");
+      assert.equal(payload(r).post_read_attempts, 2);
+      assert.deepEqual(sleeps, [1000]);
+      assert.deepEqual(calls.map(c => c.kind), ["snapshot", kind, "snapshot", "snapshot"]);
+      assert.equal(beyondCount(), 0);
+    }
+  });
+
+  await t("poll exhaustion preserves unknown as a normal outcome and never retries", async () => {
+    const { run, kindCounts } = mk({
+      snapshot: Array.from({ length: 5 }, () => snap()),
+      add: [{ addProductsToCart: { cart: { items: [] }, user_errors: [] } }],
+    }, credEnv(), { postReadDelaysMs: [1000, 2000, 4000], sleep: async () => {} });
+    const r = await run("mm_add_to_cart", { sku: "SKU_A", quantity: 3, confirm: true });
+    assert.notEqual(r.isError, true);
+    assert.equal(payload(r).verdict, "unknown");
+    assert.equal(payload(r).dispatched, true);
+    assert.equal(payload(r).mutation_count, 1);
+    assert.equal(payload(r).post_read_attempts, 4);
+    assert.deepEqual(kindCounts(), { snapshot: 5, add: 1, update: 0, remove: 0 });
+  });
+
+  await t("post-read budget prevents a scheduled read outside the deadline", async () => {
+    const { run, kindCounts } = mk({
+      snapshot: [snap(), snap()],
+      add: [{ addProductsToCart: { cart: { items: [] }, user_errors: [] } }],
+    }, credEnv(), { postReadBudgetMs: 500, postReadDelaysMs: [1000], sleep: async () => { throw Error("must not sleep"); } });
+    const r = payload(await run("mm_add_to_cart", { sku: "SKU_A", quantity: 3, confirm: true }));
+    assert.equal(r.verdict, "unknown");
+    assert.equal(r.post_read_attempts, 1);
+    assert.equal(kindCounts().snapshot, 2);
+  });
+
+  await t("partial or concurrent changes stop polling and cannot be called applied", async () => {
+    for (const after of [[{ ...L1, quantity: 1 }], [{ ...L1, quantity: 3 }, { ...L1, uid: "other", sku: "SKU_B" }]]) {
+      const { run, kindCounts } = mk({
+        snapshot: [snap(), snap({ items: after })],
+        add: [{ addProductsToCart: { cart: { items: [] }, user_errors: [] } }],
+      }, credEnv(), { postReadDelaysMs: [1000], sleep: async () => { throw Error("must not poll changed state"); } });
+      const r = await run("mm_add_to_cart", { sku: "SKU_A", quantity: 3, confirm: true });
+      assert.notEqual(r.isError, true);
+      assert.equal(payload(r).verdict, "unknown");
+      assert.equal(kindCounts().snapshot, 2);
+      assert.equal(kindCounts().add, 1);
+    }
+  });
+
+  await t("post-read failure and owner change remain unknown; no retarget", async () => {
+    for (const later of [new DOMException("fake timeout", "TimeoutError"), snap({ id: "different" })]) {
+      const { run, kindCounts } = mk({
+        snapshot: [snap(), snap(), later],
+        add: [{ addProductsToCart: { cart: { items: [] }, user_errors: [] } }],
+      }, credEnv(), { postReadDelaysMs: [1000, 2000], sleep: async () => {} });
+      const r = await run("mm_add_to_cart", { sku: "SKU_A", quantity: 3, confirm: true });
+      assert.notEqual(r.isError, true);
+      assert.equal(payload(r).verdict, "unknown");
+      assert.equal(payload(r).dispatched, true);
+      assert.equal(payload(r).post_read_attempts, 2);
+      assert.equal(kindCounts().snapshot, 3);
+      assert.equal(kindCounts().add, 1);
+    }
   });
 
   // ---- STRUCTURAL: the shipped documents must be well-formed braces. Offline proof of the
