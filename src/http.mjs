@@ -55,7 +55,18 @@ const authStatus = async ({ fresh = false } = {}) => {
   try { return await task; }
   finally { if (pendingProof?.promise === task) pendingProof = null; }
 };
-const setupCodes = new Set(['INVALID_INPUT','CONFIG_UNVERIFIED','CHALLENGE_REQUIRED','LOGIN_REJECTED','PROOF_FAILED','STORAGE_UNSAFE','STORAGE_FAILED']);
+const setupMessages = new Map([
+  ['ORIGIN_REJECTED', 'Open setup at the exact URL origin configured by your administrator.'],
+  ['SETUP_TOKEN_REJECTED', 'Check the setup token. It is not the MCP access token.'],
+  ['INVALID_INPUT', 'Check the email, password, and optional store code.'],
+  ['CONFIG_UNVERIFIED', 'MM login configuration could not be verified. Try again later.'],
+  ['CHALLENGE_REQUIRED', 'MM requires a verification challenge. Setup cannot complete it here.'],
+  ['LOGIN_REJECTED', 'MM sign-in failed. Check your credentials or try again later.'],
+  ['PROOF_FAILED', 'Could not verify the MM account and store. Check the store override or try again later.'],
+  ['STORAGE_UNSAFE', 'Ask your administrator to check credential storage permissions.'],
+  ['STORAGE_FAILED', 'Ask your administrator to check credential storage.'],
+]);
+const setupResult = status => ({status, message:setupMessages.get(status) ?? 'Setup failed. Try again later or contact your administrator.'});
 const page = '<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>MM MCP setup</title><style>body{font:16px system-ui;max-width:420px;margin:60px auto;padding:20px}input,button{box-sizing:border-box;width:100%;padding:12px;margin:8px 0}</style><h1>MM MCP setup</h1><form method="post" action="/setup/login"><label>Email<input name="email" type="email" required autocomplete="username"></label><label>Password<input name="password" type="password" required autocomplete="current-password"></label><label>Setup token<input name="setupToken" type="password" required autocomplete="off"></label><details><summary>Advanced options</summary><label>Store code override<input name="store" pattern="b2c_[0-9]{1,8}_vi" aria-describedby="store-help"></label><p id="store-help">Leave blank to use the store returned by MM after sign-in.</p></details><button>Sign in</button></form><p>Password is not stored.</p></html>';
 const server = createServer(async (req,res) => {
   const send = (status, body) => {
@@ -75,7 +86,7 @@ const server = createServer(async (req,res) => {
       if (!get && !post) return send(405);
       // Reject cross-origin and malformed requests before any upstream verification.
       if (post && (!process.env.MCP_SETUP_ORIGIN || req.headers.origin !== process.env.MCP_SETUP_ORIGIN))
-        return send(403,{status:'ORIGIN_REJECTED'});
+        return send(403,setupResult('ORIGIN_REJECTED'));
       if (post && !/^application\/x-www-form-urlencoded(?:;|$)/i.test(req.headers['content-type'] || ''))
         return send(415,{status:'UNSUPPORTED_CONTENT_TYPE'});
       let form;
@@ -84,7 +95,7 @@ const server = createServer(async (req,res) => {
         for await (const chunk of req) { size+=chunk.length; if(size>16384)return send(413); chunks.push(chunk); }
         form=new URLSearchParams(Buffer.concat(chunks).toString('utf8'));
         if (!timingSafeEqual(digest(form.get('setupToken') || ''),digest(setupToken)))
-          return send(403,{status:'SETUP_TOKEN_REJECTED'});
+          return send(403,setupResult('SETUP_TOKEN_REJECTED'));
         if (Date.now()-lastLogin<30000) return send(429,{status:'SETUP_RATE_LIMITED'});
       }
       if (setupBusy || (post && activeTools)) { res.setHeader('Retry-After','1'); return send(503,{status:'BUSY'}); }
@@ -102,7 +113,7 @@ const server = createServer(async (req,res) => {
           clearProof();
           const verified = await authStatus({fresh:true});
           return send(200,{status:'AUTH_SAVED',ready:verified.status === 'ready'});
-        } catch (e) { return send(400,{status:setupCodes.has(e?.message)?e.message:'SETUP_FAILED'}); }
+        } catch (e) { return send(400,setupResult(setupMessages.has(e?.message)?e.message:'SETUP_FAILED')); }
       } finally {if(post) setupBusy=false;}
     }
     if (req.url !== '/mcp') return send(404);

@@ -78,4 +78,6 @@ Do not cat the file. Do not commit it. Backups must be encrypted or otherwise pr
 - For deliberate account/store changes, stop the instance and isolate the old credential volume. Configure a fresh instance/volume for the new trust boundary. Do not share a credential file across instances or rotate the account under an active write.
 - Changing the MCP bearer or setup token requires service recreation; reconnect clients. Changing the MCP bearer does not revoke the upstream account token. Use upstream account controls for revocation when appropriate.
 
+Setup errors include a fixed status and safe next step. For an origin error, reopen `/setup` at the exact configured origin. For a token error, use `MCP_SETUP_TOKEN`, not the MCP client token. A sign-in error does not expose MM’s response or confirm whether the account exists.
+
 If setup fails, see [HTTP troubleshooting](http.md#5-failure-guide) and [operations](operations.md). Historical login/refresh research is in [auth lifecycle evidence](auth-lifecycle-contract.md); cookie-based refresh observed there is not a shipped feature.

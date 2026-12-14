@@ -1,8 +1,7 @@
 name: test
 
-# Stdlib-only project: no `npm install`/`npm ci` step on purpose. `npm test` is fully
-# offline (live endpoint checks are opt-in via MM_LIVE_PARSE=1, see README), so CI needs
-# no network beyond fetching the runner images and the Node distribution.
+# npm test stays offline and dependency-free. The separate browser job installs
+# test tooling only and mocks the MM upstream.
 
 on:
   push:
@@ -32,3 +31,17 @@ jobs:
 
       - name: Offline test suite (live endpoint checks excluded)
         run: npm test
+
+  setup-browser:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - name: Install test-only browser tooling
+        run: |
+          npm install --prefix "$RUNNER_TEMP/mm-browser" --no-audit --no-fund playwright@1.56.1
+          "$RUNNER_TEMP/mm-browser/node_modules/.bin/playwright" install --with-deps chromium
+      - name: Exercise setup in Chromium with a mocked upstream
+        run: MM_BROWSER_DEPS="$RUNNER_TEMP/mm-browser/package.json" node scripts/setup-browser.test.mjs
