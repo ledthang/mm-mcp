@@ -56,7 +56,7 @@ const ok = (id, result) => ({ jsonrpc: "2.0", id, result });
 // One complete, in-cap line -> reply envelope (awaited), or null when nothing may be
 // written. Session state is an explicit argument: nothing here depends on `this`.
 // tools/call awaits the catalog; every other reply is synchronous.
-export async function dispatch(state, line) {
+export async function dispatch(state, line, { catalogForCall } = {}) {
   let msg;
   try {
     msg = JSON.parse(line);
@@ -118,7 +118,9 @@ export async function dispatch(state, line) {
       if (state.readOnly && CART_NAMES.has(params.name)) return err(id, INVALID_PARAMS, "writes disabled");
       const args = params.arguments ?? {};
       if (!isObj(args)) return err(id, INVALID_PARAMS, "arguments must be an object");
-      return ok(id, await implFor(params.name).callTool(params.name, args)); // upstream awaited; one reply per line
+      const impl = catalogForCall && !ACCOUNT_NAMES.has(params.name) && !CART_NAMES.has(params.name)
+        ? await catalogForCall() : implFor(params.name);
+      return ok(id, await impl.callTool(params.name, args)); // upstream awaited; one reply per line
     }
     default:
       return err(id, METHOD_NOT_FOUND, `Unknown method: ${msg.method}`);
