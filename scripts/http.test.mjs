@@ -23,7 +23,7 @@ try {
   const submit=(origin,token)=>fetch(url+'/setup/login',{method:'POST',headers:{Origin:origin,'Content-Type':'application/x-www-form-urlencoded'},body:new URLSearchParams({setupToken:token})});
   const wrongOrigin=await submit('https://wrong.example','setup-only');
   assert.equal(wrongOrigin.status,403);
-  assert.equal((await wrongOrigin.json()).status,'ORIGIN_REJECTED');
+  assert.deepEqual(await wrongOrigin.json(),{status:'ORIGIN_REJECTED',message:'Open setup at the exact URL origin configured by your administrator.'});
   const wrongToken=await submit('https://setup.example','wrong');
   assert.equal(wrongToken.status,403);
   assert.equal((await wrongToken.json()).status,'SETUP_TOKEN_REJECTED');
