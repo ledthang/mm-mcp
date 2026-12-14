@@ -16,7 +16,7 @@ const response = data => new Response(JSON.stringify({ data }), { headers: { 'Co
 const tests = [];
 const test = (name, run) => tests.push({ name, run });
 
-function fakeFetch(replies = [config, login, proof]) {
+function fakeFetch(replies = [config, login, proof], proofStore = input.store) {
   const calls = [];
   return {
     calls,
@@ -26,7 +26,7 @@ function fakeFetch(replies = [config, login, proof]) {
       assert.equal(options.method, 'POST');
       assert.equal(options.redirect, 'error');
       assert.equal(options.credentials, 'omit');
-      assert.equal(options.headers.Store, input.store);
+      assert.equal(options.headers.Store, calls.length === 3 ? proofStore : input.store);
       assert.equal(options.headers.Cookie, undefined);
       assert.equal(options.headers.cookie, undefined);
       assert.equal(options.headers['X-ReCaptcha'], undefined);
@@ -68,7 +68,7 @@ test('success uses exact three requests and private compatible storage', async (
     { query: LOGIN_QUERY, variables: { email: input.email, password: input.password } },
     { query: PROOF_QUERY, variables: {} },
   ]);
-  assert.equal(LOGIN_QUERY, 'mutation SignIn($email:String!,$password:String!){generateCustomerTokenV2(email:$email,password:$password){token}}');
+  assert.equal(LOGIN_QUERY, 'mutation SignIn($email:String!,$password:String!){generateCustomerTokenV2(email:$email,password:$password){token location_user{store_view_code}}');
   assert.equal(CONFIG_QUERY, 'query AuthSetupConfig{recaptchaV3Config{website_key forms}}');
   assert.equal(PROOF_QUERY, 'query AuthSetupProof{customer{__typename} storeConfig{store_code}}');
   assert.deepEqual(network.calls.map(call => call.headers.Authorization), [undefined, undefined, `Bearer ${token}`]);
@@ -81,6 +81,17 @@ test('success uses exact three requests and private compatible storage', async (
   assert.equal((await fs.stat(target.file)).mode & 0o7777, 0o600);
   assert.equal((await fs.stat(target.directory)).mode & 0o7777, 0o700);
   assert.equal((await fs.stat(target.file)).uid, process.getuid());
+});
+
+test('proves and saves the account store from sign-in instead of the bootstrap store', async () => {
+  const store = 'b2c_12345_vi';
+  const target = await fixture();
+  const network = fakeFetch([config, { generateCustomerTokenV2: { token, location_user: { store_view_code: store } } },
+    { ...proof, storeConfig: { store_code: store } }], store);
+  await setup(text, { ...target, ...network });
+  assert.deepEqual(JSON.parse(await fs.readFile(target.file, 'utf8')), { authorization: `Bearer ${token}`, store });
+  const calls = await rejected('PROOF_FAILED', { replies: [config, { generateCustomerTokenV2: { token, location_user: { store_view_code: 'invalid' } } }] });
+  assert.equal(calls.length, 2);
 });
 
 test('replacement succeeds atomically without temporary files', async () => {

@@ -21,7 +21,7 @@ Your MM password is only a login input. It is not stored in the credential file,
 5. Confirm /readyz and mm_auth_status. A valid account hides the setup page; this is expected.
 6. Restrict setup at the proxy or remove the setup token and recreate the container when not needed.
 
-Store discovery is manual. Use the store code associated with your actual shopping context. Format validation is not proof that the store exists. No default store or automatic address-to-store mapping is implemented.
+Supply your store code for the initial sign-in. After sign-in, setup uses the account store view returned by MM if present, and verifies it with the new bearer before saving. If MM returns no store view, setup verifies the manually supplied code instead. An invalid or unverified returned store is not saved. Browse mode still requires a manually configured store. Setup does not guess a default store or infer one from an address.
 
 ## Operator CLI (native stdio)
 
@@ -48,7 +48,7 @@ This performs a real login. Run it only with authorization. Never embed real pas
 ## What setup does
 
 - Reads the upstream reCAPTCHA configuration. Unknown configuration or an enabled CUSTOMER_LOGIN challenge blocks login.
-- Makes one sign-in attempt, then proves the returned bearer is a Customer in the requested store.
+- Makes one sign-in attempt, then proves the returned bearer is a Customer and the resolved store matches the upstream store config.
 - Writes only authorization and store to the credential file through a private temporary file and atomic rename. No cookies are retained and no automatic refresh is implemented.
 
 HTTP and CLI reuse the same routine. Setup failure does not justify bypassing an upstream CAPTCHA or security control.

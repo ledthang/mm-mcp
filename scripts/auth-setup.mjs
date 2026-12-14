@@ -7,7 +7,7 @@ import { pathToFileURL } from 'node:url';
 
 export const ENDPOINT = 'https://online.mmvietnam.com/graphql';
 export const CONFIG_QUERY = 'query AuthSetupConfig{recaptchaV3Config{website_key forms}}';
-export const LOGIN_QUERY = 'mutation SignIn($email:String!,$password:String!){generateCustomerTokenV2(email:$email,password:$password){token}}';
+export const LOGIN_QUERY = 'mutation SignIn($email:String!,$password:String!){generateCustomerTokenV2(email:$email,password:$password){token location_user{store_view_code}}';
 export const PROOF_QUERY = 'query AuthSetupProof{customer{__typename} storeConfig{store_code}}';
 const MAX_BYTES = 16 * 1024;
 const TIMEOUT_MS = 10_000;
@@ -166,9 +166,13 @@ export async function setup(text, { fetchImpl = globalThis.fetch, env = process.
   const token = login.generateCustomerTokenV2?.token;
   if (typeof token !== 'string' || !/^[\x21-\x7e]+$/.test(token) || token.length > 8192) fail('LOGIN_REJECTED');
   const authorization = `Bearer ${token}`;
-  const proof = await request(fetchImpl, store, PROOF_QUERY, {}, authorization, 'PROOF_FAILED');
-  if (proof.customer?.__typename !== 'Customer' || proof.storeConfig?.store_code !== store) fail('PROOF_FAILED');
-  await storeAuth(file, { authorization, store }, fileOps);
+  // ponytail: operator supplies the sign-in context until storeless login is proven.
+  const accountStore = login.generateCustomerTokenV2.location_user?.store_view_code;
+  const resolvedStore = accountStore == null || accountStore === '' ? store : accountStore;
+  if (typeof resolvedStore !== 'string' || !/^b2c_\d{1,8}_vi$/.test(resolvedStore)) fail('PROOF_FAILED');
+  const proof = await request(fetchImpl, resolvedStore, PROOF_QUERY, {}, authorization, 'PROOF_FAILED');
+  if (proof.customer?.__typename !== 'Customer' || proof.storeConfig?.store_code !== resolvedStore) fail('PROOF_FAILED');
+  await storeAuth(file, { authorization, store: resolvedStore }, fileOps);
 }
 
 export async function main({ args = process.argv.slice(2), input = process.stdin, output = process.stdout, errorOutput = process.stderr, ...options } = {}) {
