@@ -16,16 +16,16 @@ Your MM password is only a login input. It is not stored in the credential file,
 
 1. Deploy in account mode with a nonempty setup token and exact HTTPS MCP_SETUP_ORIGIN.
 2. Confirm the administrator network can reach /setup through the reverse proxy.
-3. Enter email, password, the actual store code, and MCP_SETUP_TOKEN. The server validates origin and token before upstream proof/login.
+3. Enter email, password, an optional store code, and MCP_SETUP_TOKEN. The server validates origin and token before upstream proof/login.
 4. A successful form response includes status AUTH_SAVED and a ready boolean. If ready=false, verify readiness later with a fresh read; the file has been written but current proof is unavailable.
 5. Confirm /readyz and mm_auth_status. A valid account hides the setup page; this is expected.
 6. Restrict setup at the proxy or remove the setup token and recreate the container when not needed.
 
-Supply your store code for the initial sign-in. After sign-in, setup uses the account store view returned by MM if present, and verifies it with the new bearer before saving. If MM returns no store view, setup verifies the manually supplied code instead. An invalid or unverified returned store is not saved. Browse mode still requires a manually configured store. Setup does not guess a default store or infer one from an address.
+Leave store blank to use the storefront sign-in default (`b2c_10010_vi`), or enter a store code to override it. The default is only a bootstrap header, never a fallback account store. After sign-in, setup uses the account store view returned by MM if present, and verifies it with the new bearer before saving. If MM returns no store view, setup verifies the manually supplied code instead. An invalid or unverified returned store is not saved. Browse mode still requires a manually configured store. Setup does not guess a default store or infer one from an address.
 
 ## Operator CLI (native stdio)
 
-Node.js 22+; run from the repository directory. The CLI accepts exactly one JSON object on stdin with email, password and store strings, no CLI arguments. A safe interactive example uses Python standard library; prompts complete before the CLI's ten-second stdin deadline:
+Node.js 22+; run from the repository directory. The CLI accepts exactly one JSON object on stdin with email and password strings and an optional store string, no CLI arguments. A safe interactive example uses Python standard library; prompts complete before the CLI's ten-second stdin deadline:
 
 ```sh
 python3 - <<'PY'
@@ -33,7 +33,10 @@ import getpass
 import json
 import subprocess
 
-data = {key: getpass.getpass(key + ": ") for key in ("email", "password", "store")}
+data = {key: getpass.getpass(key + ": ") for key in ("email", "password")}
+store = input("Store code (optional): ").strip()
+if store:
+    data["store"] = store
 result = subprocess.run(
     ["node", "scripts/auth-setup.mjs"],
     input=json.dumps(data), capture_output=True, text=True

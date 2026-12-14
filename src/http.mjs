@@ -56,7 +56,7 @@ const authStatus = async ({ fresh = false } = {}) => {
   finally { if (pendingProof?.promise === task) pendingProof = null; }
 };
 const setupCodes = new Set(['INVALID_INPUT','CONFIG_UNVERIFIED','CHALLENGE_REQUIRED','LOGIN_REJECTED','PROOF_FAILED','STORAGE_UNSAFE','STORAGE_FAILED']);
-const page = '<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>MM MCP setup</title><style>body{font:16px system-ui;max-width:420px;margin:60px auto;padding:20px}input,button{box-sizing:border-box;width:100%;padding:12px;margin:8px 0}</style><h1>MM MCP setup</h1><form method="post" action="/setup/login"><label>Email<input name="email" type="email" required autocomplete="username"></label><label>Password<input name="password" type="password" required autocomplete="current-password"></label><label>Store code<input name="store" pattern="b2c_[0-9]{1,8}_vi" required></label><label>Setup token<input name="setupToken" type="password" required autocomplete="off"></label><button>Sign in</button></form><p>Password is not stored.</p></html>';
+const page = '<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>MM MCP setup</title><style>body{font:16px system-ui;max-width:420px;margin:60px auto;padding:20px}input,button{box-sizing:border-box;width:100%;padding:12px;margin:8px 0}</style><h1>MM MCP setup</h1><form method="post" action="/setup/login"><label>Email<input name="email" type="email" required autocomplete="username"></label><label>Password<input name="password" type="password" required autocomplete="current-password"></label><label>Store code (optional)<input name="store" pattern="b2c_[0-9]{1,8}_vi"></label><label>Setup token<input name="setupToken" type="password" required autocomplete="off"></label><button>Sign in</button></form><p>Password is not stored.</p></html>';
 const server = createServer(async (req,res) => {
   const send = (status, body) => {
     res.writeHead(status, {'Cache-Control':'no-store', ...(body === undefined ? {} : {'Content-Type':'application/json'})});
@@ -98,7 +98,7 @@ const server = createServer(async (req,res) => {
         }
         lastLogin=Date.now();
         try {
-          await setup(JSON.stringify({email:form.get('email'),password:form.get('password'),store:form.get('store')}));
+          await setup(JSON.stringify({email:form.get('email'),password:form.get('password'),store:form.get('store') || undefined}));
           clearProof();
           const verified = await authStatus({fresh:true});
           return send(200,{status:'AUTH_SAVED',ready:verified.status === 'ready'});

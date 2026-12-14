@@ -23,7 +23,7 @@ Catalog prices are guest observations even when signed in. Member payable prices
 
 ## Quick start
 
-Requirements: Docker Engine with Compose v2, a private host, a TLS reverse proxy for remote use, and an explicit store code. Images are built for linux/amd64 and linux/arm64. Alternatively use Node.js 22+ directly; there are no npm runtime dependencies.
+Requirements: Docker Engine with Compose v2, a private host, and a TLS reverse proxy for remote use. Images are built for linux/amd64 and linux/arm64. Alternatively use Node.js 22+ directly; there are no npm runtime dependencies.
 
 ### 1. Deploy
 
@@ -56,7 +56,7 @@ For a reproducible deployment, replace the image reference in compose.yml with a
 ### 2. Configure the store/account
 
 - **Browse only:** set MCP_MODE=browse and MM_STORE_CODE to the store you actually use (format b2c_ followed by 1–8 digits and _vi). No account setup is needed.
-- **Account:** visit https://your-mcp.example.com/setup from the administrator network. Supply account credentials, explicit store code and the independent setup token. The operator must complete normal upstream login; CAPTCHA is not bypassed. Only a proved bearer and store are saved.
+- **Account:** visit https://your-mcp.example.com/setup from the administrator network. Supply account credentials and the independent setup token. Leave store blank to use the storefront bootstrap; provide a store code if needed as an override. The operator must complete normal upstream login; CAPTCHA is not bypassed. Only a proved bearer and store are saved.
 
 Check readiness after configuration:
 

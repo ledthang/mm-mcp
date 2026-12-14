@@ -16,7 +16,7 @@ const response = data => new Response(JSON.stringify({ data }), { headers: { 'Co
 const tests = [];
 const test = (name, run) => tests.push({ name, run });
 
-function fakeFetch(replies = [config, login, proof], proofStore = input.store) {
+function fakeFetch(replies = [config, login, proof], proofStore = input.store, bootstrap = input.store) {
   const calls = [];
   return {
     calls,
@@ -26,7 +26,7 @@ function fakeFetch(replies = [config, login, proof], proofStore = input.store) {
       assert.equal(options.method, 'POST');
       assert.equal(options.redirect, 'error');
       assert.equal(options.credentials, 'omit');
-      assert.equal(options.headers.Store, calls.length === 3 ? proofStore : input.store);
+      assert.equal(options.headers.Store, calls.length === 3 ? proofStore : bootstrap);
       assert.equal(options.headers.Cookie, undefined);
       assert.equal(options.headers.cookie, undefined);
       assert.equal(options.headers['X-ReCaptcha'], undefined);
@@ -92,6 +92,19 @@ test('proves and saves the account store from sign-in instead of the bootstrap s
   assert.deepEqual(JSON.parse(await fs.readFile(target.file, 'utf8')), { authorization: `Bearer ${token}`, store });
   const calls = await rejected('PROOF_FAILED', { replies: [config, { generateCustomerTokenV2: { token, location_user: { store_view_code: 'invalid' } } }] });
   assert.equal(calls.length, 2);
+});
+
+test('omitted store uses the storefront bootstrap but never saves it as fallback', async () => {
+  const target = await fixture();
+  const { email, password } = input;
+  const value = JSON.stringify({ email, password });
+  const bootstrap = 'b2c_10010_vi';
+  const network = fakeFetch([config, { generateCustomerTokenV2: { token, location_user: { store_view_code: input.store } } }, proof], input.store, bootstrap);
+  await setup(value, { ...target, ...network });
+  assert.equal(JSON.parse(await fs.readFile(target.file, 'utf8')).store, input.store);
+  const missing = fakeFetch([config, login], undefined, bootstrap);
+  await assert.rejects(setup(value, { ...target, ...missing }), { message: 'PROOF_FAILED' });
+  assert.equal(missing.calls.length, 2);
 });
 
 test('replacement succeeds atomically without temporary files', async () => {
