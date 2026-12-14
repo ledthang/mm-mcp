@@ -1,5 +1,7 @@
 # mm-mcp
 
+[![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
+
 ## Remote HTTP deployment
 
 Native Streamable HTTP is available via `node src/http.mjs`. See [HTTP deployment](docs/http.md) for Docker, setup UI, authentication, browse mode and limitations. The original stdio documentation below describes the legacy transport.
@@ -252,4 +254,4 @@ itself is still **not verified** — a clean gated run has to happen after the f
 
 ## License
 
-`UNLICENSED` and `private: true`. Not licensed for redistribution; see `package.json`.
+[MIT](LICENSE). The npm package remains private to prevent accidental publication.
