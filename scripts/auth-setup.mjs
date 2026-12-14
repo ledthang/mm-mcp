@@ -7,7 +7,7 @@ import { pathToFileURL } from 'node:url';
 
 export const ENDPOINT = 'https://online.mmvietnam.com/graphql';
 export const CONFIG_QUERY = 'query AuthSetupConfig{recaptchaV3Config{website_key forms}}';
-export const LOGIN_QUERY = 'mutation SignIn($email:String!,$password:String!){generateCustomerTokenV2(email:$email,password:$password){token location_user{store_view_code}}';
+export const LOGIN_QUERY = 'mutation SignIn($email:String!,$password:String!){generateCustomerTokenV2(email:$email,password:$password){token location_user{store_view_code}}}';
 export const PROOF_QUERY = 'query AuthSetupProof{customer{__typename} storeConfig{store_code}}';
 const MAX_BYTES = 16 * 1024;
 const TIMEOUT_MS = 10_000;

@@ -68,7 +68,14 @@ test('success uses exact three requests and private compatible storage', async (
     { query: LOGIN_QUERY, variables: { email: input.email, password: input.password } },
     { query: PROOF_QUERY, variables: {} },
   ]);
-  assert.equal(LOGIN_QUERY, 'mutation SignIn($email:String!,$password:String!){generateCustomerTokenV2(email:$email,password:$password){token location_user{store_view_code}}');
+  // Independently check selection-set balance; fakeFetch does not parse GraphQL.
+  let depth = 0;
+  for (const brace of LOGIN_QUERY.match(/[{}]/g)) {
+    depth += brace === '{' ? 1 : -1;
+    assert.ok(depth >= 0);
+  }
+  assert.equal(depth, 0);
+  assert.equal(LOGIN_QUERY, 'mutation SignIn($email:String!,$password:String!){generateCustomerTokenV2(email:$email,password:$password){token location_user{store_view_code}}}');
   assert.equal(CONFIG_QUERY, 'query AuthSetupConfig{recaptchaV3Config{website_key forms}}');
   assert.equal(PROOF_QUERY, 'query AuthSetupProof{customer{__typename} storeConfig{store_code}}');
   assert.deepEqual(network.calls.map(call => call.headers.Authorization), [undefined, undefined, `Bearer ${token}`]);
