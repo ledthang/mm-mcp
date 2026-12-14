@@ -14,6 +14,6 @@
     "live:cart": "node scripts/cart-live.mjs",
     "proof:cart": "MM_LIVE_PARSE=1 node scripts/cart-parse-proof.mjs"
   },
-  "license": "UNLICENSED",
+  "license": "MIT",
   "private": true
 }
