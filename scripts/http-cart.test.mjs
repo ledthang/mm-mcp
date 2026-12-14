@@ -11,14 +11,16 @@ const fixture = join(dir, "fixture.mjs");
 await chmod(dir, 0o700);
 await writeFile(auth, JSON.stringify({ authorization: "Bearer eyFAKEtoken-not-real", store: "b2c_123_vi" }), { mode: 0o600 });
 await writeFile(fixture, `
-let mutations = 0;
+const mutations = new Set();
 let reads = 0;
 globalThis.fetch = async (url, init) => {
   if (String(url) !== "https://online.mmvietnam.com/graphql") throw Error("unexpected upstream");
-  const {query} = JSON.parse(init.body);
+  const {query, variables} = JSON.parse(init.body);
   if (query.includes("addProductsToCart")) {
-    mutations++;
-    if (mutations !== 1) throw Error("duplicate mutation");
+    const key = JSON.stringify(variables);
+    if (mutations.has(key)) throw Error("duplicate mutation");
+    mutations.add(key);
+    if (key.includes("SKU_TIMEOUT")) throw Error("synthetic lost mutation response");
     return new Response(JSON.stringify({ data: { addProductsToCart: { cart: { items: [] }, user_errors: [] } } }));
   }
   if (query.includes("customerCart")) {
@@ -31,18 +33,28 @@ globalThis.fetch = async (url, init) => {
 };
 `);
 const port = 19383;
-const child = spawn(process.execPath, ["--import", fixture, "src/http.mjs"], {
-  env: {...process.env, MCP_PORT:String(port), MCP_HOST:"127.0.0.1", MCP_AUTH_TOKEN:"test-only", MCP_ALLOW_WRITES:"true", MCP_MODE:"account", MM_AUTH_FILE:auth}, stdio:"inherit",
+const start = writes => spawn(process.execPath, ["--import", fixture, "src/http.mjs"], {
+  env: {...process.env, MCP_PORT:String(port), MCP_HOST:"127.0.0.1", MCP_AUTH_TOKEN:"test-only", MCP_ALLOW_WRITES:writes, MCP_MODE:"account", MM_AUTH_FILE:auth}, stdio:"inherit",
+});
+let child = start("true");
+const stop = () => new Promise(resolve => {
+  if (child.exitCode !== null || child.signalCode !== null) return resolve();
+  child.once("exit",resolve);
+  child.kill();
 });
 const url = "http://127.0.0.1:" + port;
 const headers = {Authorization:"Bearer test-only","Content-Type":"application/json",Accept:"application/json, text/event-stream"};
 let id = 0;
 const call = (method, params={}) => fetch(url+"/mcp",{method:"POST",headers,body:JSON.stringify({jsonrpc:"2.0",id:++id,method,params})});
-try {
+async function waitHealthy() {
   let ready = false;
   for(let i=0;i<100;i++){try{if((await fetch(url+"/healthz")).ok){ready=true;break;}}catch{} await sleep(50);}
   assert.ok(ready);
-  const init=await call("initialize",{protocolVersion:"2025-06-18",clientInfo:{name:"fixture",version:"1"},capabilities:{}});
+}
+const initialize = () => call("initialize",{protocolVersion:"2025-06-18",clientInfo:{name:"fixture",version:"1"},capabilities:{}});
+try {
+  await waitHealthy();
+  const init=await initialize();
   assert.equal(init.status,200);
   headers["Mcp-Session-Id"]=init.headers.get("mcp-session-id");
   assert.ok(headers["Mcp-Session-Id"]);
@@ -71,9 +83,26 @@ try {
   assert.equal(replay.dispatched,false);
   assert.equal(replay.mutation_count,0);
   assert.equal(replay.duplicate_intent,true);
-  console.log("PASS HTTP cart outcome and duplicate intent");
+  const timeout = JSON.parse((await invoke({sku:"SKU_TIMEOUT",quantity:1,confirm:true})).content[0].text);
+  assert.equal(timeout.verdict,"unknown");
+  assert.equal(timeout.mutation_count,1);
+  const suppressed = JSON.parse((await invoke({sku:"SKU_TIMEOUT",quantity:1,confirm:true})).content[0].text);
+  assert.equal(suppressed.duplicate_intent,true);
+  assert.equal(suppressed.mutation_count,0);
+
+  await stop();
+  child = start("false");
+  await waitHealthy();
+  assert.equal((await call("tools/list")).status,404);
+  delete headers["Mcp-Session-Id"];
+  const refreshed = await initialize();
+  assert.equal(refreshed.status,200);
+  headers["Mcp-Session-Id"] = refreshed.headers.get("mcp-session-id");
+  const tools = (await (await call("tools/list")).json()).result.tools;
+  assert.deepEqual(tools,list.result.tools.filter(tool=>!/^mm_(add_to|update|remove)/.test(tool.name)));
+  assert.equal(tools.length,7);
+  console.log("PASS HTTP cart ambiguity and schema rediscovery after restart");
 } finally {
-  child.kill();
-  await new Promise(resolve => { if (child.exitCode !== null || child.signalCode !== null) resolve(); else child.once("exit",resolve); });
+  await stop();
   await rm(dir,{recursive:true,force:true});
 }
